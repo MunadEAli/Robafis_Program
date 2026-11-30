@@ -86,10 +86,10 @@ constexpr int8_t   DRIVE_LEFT_SIGN  = 1;
 constexpr int8_t   DRIVE_RIGHT_SIGN = 1;
 
 // ---------- Robot desk test (hw_robot) ----------
-constexpr uint8_t  HW_PWM_START     = 80;     // of 255: first tests are slow
+constexpr uint8_t  HW_PWM_START     = 100;    // of 255: slow; 30 Nov: right wheel starts at 80, left not at 80
 constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
-constexpr uint8_t  HW_PWM_MIN       = 40;
-constexpr uint16_t HW_RUN_MS        = 1500;   // every wheel command stops by itself after this
+constexpr uint8_t  HW_PWM_MIN       = 60;
+constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
