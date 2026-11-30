@@ -83,6 +83,7 @@ design report prints the exact range for your current numbers.
 
 **Not checked automatically, but needed:**
 - **IMU:** flat, x-axis pointing forward, rigidly mounted (no foam, no wobble).
+- **Colour sensor distance:** when the arm stops at a cube, the colour sensor's face must be about **1 cm** from the cube's face (1.5 cm at most). From 2 cm on, the room light washes the colours out (desk test, 30 Nov 2026). The sensor also has to read the territory card lying flat in the observation zone; that height is still to be measured.
 - **Gripper weight:** the gripper sits at the tip of the arm. Check that the fully extended rack doesn't sag.
 - **Parts:** the rules (CDC §3.6) allow only kit parts, the AFIS colour sensor and AA cells. No external structural part unless AFIS agrees in writing. Keep that agreement for the dossier.
 

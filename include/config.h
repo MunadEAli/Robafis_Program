@@ -60,6 +60,11 @@ constexpr uint8_t  COLOR_I2C_ADDR   = 0x38;
 constexpr uint16_t COLOR_PERIOD_MS  = 200;    // the chip measures every 160 ms; read a little slower
 constexpr uint8_t  COLOR_SAMPLES    = 20;     // plan: each cube and card read 20 times
 constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instead of hanging the loop
+// Distance sweep (30 Nov 2026, tests/results/2026-11-30_color_distance.csv, no light shield): the cubes'
+// fingerprints are furthest apart at 1 cm, still well apart at 1.5 cm, limit 2 cm; from 3 cm the room light wins.
+// The arm must stop with the sensor face this far from the cube face (a mechanical requirement).
+constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
+constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
 
 // ---------- Link supervision ----------
 constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
