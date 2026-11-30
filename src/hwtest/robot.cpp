@@ -13,7 +13,7 @@
 //   3 / e   slot 3 (arm, rack)    +PWM / -PWM   (short nudge)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
-// Other: ] faster  [ slower  z encoders to 0  u ultrasonic live on/off  p status  v version  h help
+// Other: a faster  d slower  z encoders to 0  u ultrasonic live on/off  p status  v version  h help
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
@@ -147,7 +147,7 @@ float usCm() {
 void printHelp() {
     out.println(F("# 1/q left wheel +/-, 2/w right wheel +/-, 3/e arm +/- (raw direction)"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
-    out.println(F("# s or space STOP, ] faster, [ slower, z encoders to 0, u ultrasonic live, p status, v, h"));
+    out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, u ultrasonic live, p status, v, h"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -186,9 +186,9 @@ bool handle(char c, uint32_t now) {
         case 'b': start(-pl, -pr, 0, cfg::HW_RUN_MS, now); return true;
         case 'l': start(-pl,  pr, 0, cfg::HW_RUN_MS, now); return true;
         case 'r': start( pl, -pr, 0, cfg::HW_RUN_MS, now); return true;
-        case ']':
-        case '[':
-            if (c == ']') speedPwm = (speedPwm > 255 - cfg::HW_PWM_STEP) ? 255 : speedPwm + cfg::HW_PWM_STEP;
+        case 'a':   // faster (letters, not [ ]: those need AltGr on a French keyboard)
+        case 'd':   // slower
+            if (c == 'a') speedPwm = (speedPwm > 255 - cfg::HW_PWM_STEP) ? 255 : speedPwm + cfg::HW_PWM_STEP;
             else speedPwm = (speedPwm < cfg::HW_PWM_MIN + cfg::HW_PWM_STEP) ? cfg::HW_PWM_MIN : speedPwm - cfg::HW_PWM_STEP;
             out.print(F("# speed PWM "));
             out.print(speedPwm);
