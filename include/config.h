@@ -31,10 +31,11 @@ constexpr uint8_t MEGAPI_PORT_PIN1[9] = {0, 0, 0, 0, 0, 16, 62, 64, 67};  // ind
 constexpr uint8_t MEGAPI_PORT_PIN2[9] = {0, 0, 0, 0, 0, 17, 63, 65, 66};
 
 // ---------- Side ultrasonic (Me Ultrasonic, one signal pin = the port's second pin) ----------
-// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9). Measured 10.2 cm at 10 cm
+// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); now on port 7 (pin 65), see below. Measured 10.2 cm at 10 cm
 // and 30.0 cm at 30 cm. Port 5 (the shield's serial port, via its 2x2 socket) gave no echo on either
 // pin: 15-23 us blips at 10 cm, pin 17 resting HIGH. Suspect the 2x2 corner of the shield.
-constexpr uint8_t  US_PORT          = 6;
+// 30 Nov 2026: on the assembled robot it is plugged into port 7 (Munad); port 6 now has the IMU.
+constexpr uint8_t  US_PORT          = 7;
 constexpr uint8_t  US_PIN           = MEGAPI_PORT_PIN2[US_PORT];
 constexpr uint16_t US_MAX_CM        = 60;    // farther echoes count as "no echo"
 constexpr uint32_t US_TIMEOUT_US    = US_MAX_CM * 58UL + 200UL;  // 3680 us: the longest a read may block
@@ -69,6 +70,27 @@ constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instea
 // The sensor face must be this far from the cube face, and this high above the card (a mechanical requirement).
 constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
 constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
+
+// ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
+constexpr uint8_t  IMU_PORT         = 6;      // plugged in by Munad, 30 Nov 2026 (white I2C port)
+
+// ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
+// Wiring by Munad, 30 Nov 2026. Left = the robot's left = the gripper and ultrasonic side.
+// The front is the ball (caster) end; the drive wheels are at the rear.
+constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
+constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
+constexpr uint8_t  SLOT3_MOTOR      = 3;      // "gripper motor" (Munad); arm (rack) motor slot to confirm
+// Sign that makes each wheel roll the robot FORWARD for a positive request. TBD: hw_robot test.
+constexpr int8_t   DRIVE_LEFT_SIGN  = 1;
+constexpr int8_t   DRIVE_RIGHT_SIGN = 1;
+
+// ---------- Robot desk test (hw_robot) ----------
+constexpr uint8_t  HW_PWM_START     = 80;     // of 255: first tests are slow
+constexpr uint8_t  HW_PWM_STEP      = 20;     // ] faster, [ slower
+constexpr uint8_t  HW_PWM_MIN       = 40;
+constexpr uint16_t HW_RUN_MS        = 1500;   // every wheel command stops by itself after this
+constexpr uint16_t HW_NUDGE_MS      = 400;    // slot 3 (gripper/arm) runs only this long: it may hit an end stop
+constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Link supervision ----------
 constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
