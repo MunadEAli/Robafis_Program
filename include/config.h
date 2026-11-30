@@ -79,7 +79,8 @@ constexpr uint8_t  IMU_PORT         = 6;      // plugged in by Munad, 30 Nov 202
 // The front is the ball (caster) end; the drive wheels are at the rear.
 constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
 constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
-constexpr uint8_t  SLOT3_MOTOR      = 3;      // "gripper motor" (Munad); arm (rack) motor slot to confirm
+constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
+// Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
 // Sign that makes each wheel roll the robot FORWARD for a positive request. TBD: hw_robot test.
 constexpr int8_t   DRIVE_LEFT_SIGN  = 1;
 constexpr int8_t   DRIVE_RIGHT_SIGN = 1;
@@ -89,7 +90,7 @@ constexpr uint8_t  HW_PWM_START     = 80;     // of 255: first tests are slow
 constexpr uint8_t  HW_PWM_STEP      = 20;     // ] faster, [ slower
 constexpr uint8_t  HW_PWM_MIN       = 40;
 constexpr uint16_t HW_RUN_MS        = 1500;   // every wheel command stops by itself after this
-constexpr uint16_t HW_NUDGE_MS      = 400;    // slot 3 (gripper/arm) runs only this long: it may hit an end stop
+constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Link supervision ----------

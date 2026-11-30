@@ -5,12 +5,12 @@
 //   Monitor: pio device monitor -e hw_robot
 //
 // SAFETY: every motor command stops by itself (wheels after cfg::HW_RUN_MS, slot 3 after
-// cfg::HW_NUDGE_MS). s or the space bar stops everything at once. Works from the phone too.
+// cfg::HW_NUDGE_MS for the arm). s or the space bar stops everything at once. Works from the phone too.
 //
 // Single motors, raw direction (to find out which way is which):
 //   1 / q   slot 1 (left wheel)   +PWM / -PWM
 //   2 / w   slot 2 (right wheel)  +PWM / -PWM
-//   3 / e   slot 3                +PWM / -PWM   (short nudge)
+//   3 / e   slot 3 (arm, rack)    +PWM / -PWM   (short nudge)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
 // Other: ] faster  [ slower  z encoders to 0  u ultrasonic live on/off  p status  v version  h help
@@ -35,8 +35,8 @@ constexpr uint8_t N = 3;   // motors under test: left wheel, right wheel, slot 3
 // The library's motor objects can't be copied, so three objects and a table of pointers.
 MeEncoderOnBoard motorLeft(cfg::DRIVE_LEFT_SLOT);
 MeEncoderOnBoard motorRight(cfg::DRIVE_RIGHT_SLOT);
-MeEncoderOnBoard motorSlot3(cfg::SLOT3_MOTOR);
-MeEncoderOnBoard* const motor[N] = {&motorLeft, &motorRight, &motorSlot3};
+MeEncoderOnBoard motorArm(cfg::ARM_SLOT);
+MeEncoderOnBoard* const motor[N] = {&motorLeft, &motorRight, &motorArm};
 
 // Encoder interrupts: channel A rising, channel B gives the direction (Makeblock's own example).
 template <uint8_t I>
@@ -145,7 +145,7 @@ float usCm() {
 }
 
 void printHelp() {
-    out.println(F("# 1/q left wheel +/-, 2/w right wheel +/-, 3/e slot 3 +/- (raw direction)"));
+    out.println(F("# 1/q left wheel +/-, 2/w right wheel +/-, 3/e arm +/- (raw direction)"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, ] faster, [ slower, z encoders to 0, u ultrasonic live, p status, v, h"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
@@ -245,8 +245,8 @@ void setup() {
     out.print(cfg::DRIVE_LEFT_SLOT);
     out.print(F(", right wheel "));
     out.print(cfg::DRIVE_RIGHT_SLOT);
-    out.print(F(", slot 3 motor "));
-    out.print(cfg::SLOT3_MOTOR);
+    out.print(F(", arm motor slot "));
+    out.print(cfg::ARM_SLOT);
     out.print(F("; ultrasonic port "));
     out.print(cfg::US_PORT);
     out.print(F(" pin "));
