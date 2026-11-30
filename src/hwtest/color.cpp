@@ -11,8 +11,14 @@
 //   C,<k>,<i>,<R>,<G>,<B>,<C>                reading i of measurement k
 //   M,<k>,<n>,<R>,<G>,<B>,<C>,<r>,<g>,<b>,<r sd>,<g sd>,<b sd>,<C min>,<C max>
 //     r = R / C (likewise g, b), averaged over the n readings; sd = how much it varied.
+// d does the same with the LEDs on, then again with the LEDs off (room light only), and subtracts:
+//   M,...  LEDs on (as above)    O,<k>,<i>,...  readings with the LEDs off    MO,...  their summary
+//   D,<k>,<R>,<G>,<B>,<C>,<r>,<g>,<b>         on minus off: only the light our own LEDs sent back
+// x changes the gain x1 -> x2 -> x16. Higher gain = bigger numbers for the same light; a channel
+// that reaches 65535 is saturated (clipped) and the program warns.
 //
-// Commands: g live on/off, m measure 20 readings, l LEDs on/off, i I2C scan, v version, h help
+// Commands: g live on/off, m measure, d measure on/off/difference, x gain, l LEDs on/off,
+//           i I2C scan, v version, h help
 // Lines starting with '#' are comments: a saved log reads as CSV once they are skipped.
 
 #include <Arduino.h>
@@ -31,21 +37,57 @@ constexpr uint8_t REG_MODE_CONTROL3  = 0x44;
 constexpr uint8_t REG_RED_LSB        = 0x50;   // R, G, B, C: 8 bytes, little-endian pairs
 constexpr uint8_t REG_MANUFACTURER   = 0x92;
 constexpr uint8_t MANUFACTURER_ROHM  = 0xE0;
+constexpr uint8_t MODE2_MEASURE_ON   = 0x10;
+// MODE_CONTROL2 bits 1-0: 00 = x1, 01 = x2, 10 = x16 (datasheet).
+constexpr uint8_t GAIN_VALUE[3] = {1, 2, 16};
+constexpr uint8_t GAIN_BITS[3]  = {0x00, 0x01, 0x02};
 
 Print& out = desk::out();
 
 bool     live       = true;
 bool     ledsOn     = true;
 bool     sensorOk   = false;
+uint8_t  gainIdx    = 0;      // index into GAIN_VALUE
 uint32_t lastReadMs = 0;
 
-// Measurement in progress (m).
-uint8_t  measureLeft = 0;
-uint16_t measureK    = 0;
-uint8_t  nOk         = 0;
-float    sumR, sumG, sumB, sumC, sqR, sqG, sqB;   // ratios r, g, b (and raw C)
-float    rawR, rawG, rawB;                        // raw counts, for the raw means
-uint16_t cMin, cMax;
+// Statistics of one batch of readings.
+struct Acc {
+    uint8_t  n;
+    float    sumR, sumG, sumB, sumC, sqR, sqG, sqB;   // ratios r, g, b (and raw C)
+    float    rawR, rawG, rawB;                        // raw counts, for the raw means
+    uint16_t cMin, cMax;
+    uint8_t  saturated;                               // readings with a channel at 65535
+
+    void reset() {
+        *this = Acc{};
+        cMin = 0xFFFF;
+    }
+    void add(uint16_t R, uint16_t G, uint16_t B, uint16_t C) {
+        if (R == 0xFFFF || G == 0xFFFF || B == 0xFFFF || C == 0xFFFF) ++saturated;
+        if (C == 0) return;
+        const float r = static_cast<float>(R) / C;
+        const float g = static_cast<float>(G) / C;
+        const float b = static_cast<float>(B) / C;
+        sumR += r;  sqR += r * r;
+        sumG += g;  sqG += g * g;
+        sumB += b;  sqB += b * b;
+        sumC += C;
+        rawR += R;  rawG += G;  rawB += B;
+        if (C < cMin) cMin = C;
+        if (C > cMax) cMax = C;
+        ++n;
+    }
+};
+Acc accOn, accOff;
+
+// Measurement in progress (m or d).
+enum class Phase : uint8_t { Idle, Settle, Collect };
+Phase    phase      = Phase::Idle;
+bool     diffMode   = false;   // d: a LEDs-off batch follows the LEDs-on batch
+bool     stageOff   = false;   // collecting the LEDs-off batch
+uint8_t  settleLeft = 0;
+uint8_t  collectLeft = 0;
+uint16_t measureK   = 0;
 
 bool writeReg(uint8_t reg, uint8_t value) {
     Wire.beginTransmission(cfg::COLOR_I2C_ADDR);
@@ -63,10 +105,14 @@ bool readRegs(uint8_t start, uint8_t* buf, uint8_t n) {
     return true;
 }
 
+void setLeds(bool on) { digitalWrite(cfg::COLOR_LED_PIN, on ? HIGH : LOW); }
+
+bool writeGain() { return writeReg(REG_MODE_CONTROL2, MODE2_MEASURE_ON | GAIN_BITS[gainIdx]); }
+
 // Powers the board, checks the chip answers, and starts continuous 160 ms measurements.
 bool initSensor() {
     digitalWrite(cfg::COLOR_POWER_PIN, LOW);     // sensor on
-    digitalWrite(cfg::COLOR_LED_PIN, ledsOn ? HIGH : LOW);
+    setLeds(ledsOn);
     delay(10);                                   // setup only: let the chip power up
 
     uint8_t id = 0;
@@ -80,15 +126,17 @@ bool initSensor() {
 
     return writeReg(REG_SYSTEM_CONTROL, 0xC0)    // software reset + interrupt reset
         && writeReg(REG_MODE_CONTROL1, 0x00)     // 160 ms per measurement
-        && writeReg(REG_MODE_CONTROL2, 0x10)     // measuring on, gain x1
+        && writeGain()                           // measuring on, current gain
         && writeReg(REG_MODE_CONTROL3, 0x02);    // datasheet: must be written as 0x02
 }
 
 void printHelp() {
     out.println(F("# L,t_ms,R,G,B,C = live raw reading (C = clear, overall brightness)"));
-    out.println(F("# C,k,i,R,G,B,C = reading i of measurement k"));
-    out.println(F("# M,k,n,R,G,B,C,r,g,b,r_sd,g_sd,b_sd,C_min,C_max = summary, r = R/C etc."));
-    out.println(F("# Commands: g live on/off, m measure 20 readings, l LEDs on/off, i I2C scan, v version, h help"));
+    out.println(F("# C,k,i,R,G,B,C = reading i of measurement k (O = with the LEDs off)"));
+    out.println(F("# M,k,n,R,G,B,C,r,g,b,r_sd,g_sd,b_sd,C_min,C_max = summary, r = R/C etc. (MO = LEDs off)"));
+    out.println(F("# D,k,R,G,B,C,r,g,b = LEDs on minus LEDs off (room light removed)"));
+    out.println(F("# Commands: g live on/off, m measure, d measure on/off/difference, x gain x1/x2/x16,"));
+    out.println(F("#           l LEDs on/off, i I2C scan, v version, h help"));
 }
 
 void scanI2c(uint32_t now) {
@@ -106,16 +154,6 @@ void scanI2c(uint32_t now) {
     desk::endReply(now);
 }
 
-void startMeasure() {
-    ++measureK;
-    measureLeft = cfg::COLOR_SAMPLES;
-    nOk = 0;
-    sumR = sumG = sumB = sumC = sqR = sqG = sqB = 0.0f;
-    rawR = rawG = rawB = 0.0f;
-    cMin = 0xFFFF;
-    cMax = 0;
-}
-
 float sd(float sumSq, float sum, uint8_t n) {
     if (n < 2) return 0.0f;
     const float mean = sum / n;
@@ -123,43 +161,123 @@ float sd(float sumSq, float sum, uint8_t n) {
     return var > 0.0f ? sqrtf(var) : 0.0f;
 }
 
-void finishMeasure() {
-    out.print(F("M,"));
+void printSummary(const __FlashStringHelper* tag, const Acc& a) {
+    out.print(tag);
+    out.print(',');
     out.print(measureK);
     out.print(',');
-    out.print(nOk);
-    if (nOk == 0) {
+    out.print(a.n);
+    if (a.n == 0) {
         out.println(F(",,,,,,,,,,,,"));
         return;
     }
     // Raw means, then the brightness-free fingerprint r, g, b with its spread.
     out.print(',');
-    out.print(rawR / nOk, 0);
+    out.print(a.rawR / a.n, 0);
     out.print(',');
-    out.print(rawG / nOk, 0);
+    out.print(a.rawG / a.n, 0);
     out.print(',');
-    out.print(rawB / nOk, 0);
+    out.print(a.rawB / a.n, 0);
     out.print(',');
-    out.print(sumC / nOk, 0);
+    out.print(a.sumC / a.n, 0);
     out.print(',');
-    out.print(sumR / nOk, 4);
+    out.print(a.sumR / a.n, 4);
     out.print(',');
-    out.print(sumG / nOk, 4);
+    out.print(a.sumG / a.n, 4);
     out.print(',');
-    out.print(sumB / nOk, 4);
+    out.print(a.sumB / a.n, 4);
     out.print(',');
-    out.print(sd(sqR, sumR, nOk), 4);
+    out.print(sd(a.sqR, a.sumR, a.n), 4);
     out.print(',');
-    out.print(sd(sqG, sumG, nOk), 4);
+    out.print(sd(a.sqG, a.sumG, a.n), 4);
     out.print(',');
-    out.print(sd(sqB, sumB, nOk), 4);
+    out.print(sd(a.sqB, a.sumB, a.n), 4);
     out.print(',');
-    out.print(cMin);
+    out.print(a.cMin);
     out.print(',');
-    out.println(cMax);
+    out.println(a.cMax);
+    if (a.saturated > 0) {
+        out.print(F("# WARNING: "));
+        out.print(a.saturated);
+        out.println(F(" readings saturated (65535): lower the gain with x"));
+    }
+}
+
+// On minus off, from the raw means: only the light our own LEDs sent back.
+void printDiff() {
+    out.print(F("D,"));
+    out.print(measureK);
+    if (accOn.n == 0 || accOff.n == 0) {
+        out.println(F(",,,,,,,"));
+        return;
+    }
+    const float R = accOn.rawR / accOn.n - accOff.rawR / accOff.n;
+    const float G = accOn.rawG / accOn.n - accOff.rawG / accOff.n;
+    const float B = accOn.rawB / accOn.n - accOff.rawB / accOff.n;
+    const float C = accOn.sumC / accOn.n - accOff.sumC / accOff.n;
+    out.print(',');
+    out.print(R, 1);
+    out.print(',');
+    out.print(G, 1);
+    out.print(',');
+    out.print(B, 1);
+    out.print(',');
+    out.print(C, 1);
+    if (C < 1.0f) {
+        out.println(F(",,,"));
+        out.println(F("# the LEDs add almost nothing here: too far, or raise the gain with x"));
+        return;
+    }
+    out.print(',');
+    out.print(R / C, 4);
+    out.print(',');
+    out.print(G / C, 4);
+    out.print(',');
+    out.println(B / C, 4);
+}
+
+// Starts a batch: LEDs set, a few readings thrown away so the chip's current 160 ms
+// measurement (which may have started before the change) is not used.
+void startBatch(bool off) {
+    stageOff = off;
+    setLeds(!off);
+    (off ? accOff : accOn).reset();
+    settleLeft  = cfg::COLOR_SETTLE_READS;
+    collectLeft = cfg::COLOR_SAMPLES;
+    phase       = Phase::Settle;
+}
+
+void startMeasure(bool diff, uint32_t now) {
+    ++measureK;
+    diffMode = diff;
+    startBatch(false);
+    out.print(F("# measuring "));
+    out.print(cfg::COLOR_SAMPLES);
+    out.print(diff ? F(" readings with the LEDs on, then off") : F(" readings"));
+    out.print(F(", gain x"));
+    out.print(GAIN_VALUE[gainIdx]);
+    out.print(F(", k = "));
+    out.print(measureK);
+    desk::endReply(now);
+}
+
+void batchDone() {
+    if (!stageOff) {
+        printSummary(F("M"), accOn);
+        if (diffMode) {
+            startBatch(true);
+            return;
+        }
+    } else {
+        printSummary(F("MO"), accOff);
+        printDiff();
+    }
+    phase = Phase::Idle;
+    setLeds(ledsOn);
 }
 
 bool handle(char c, uint32_t now) {
+    const bool busy = (phase != Phase::Idle);
     switch (c) {
         case 'g':
             live = !live;
@@ -167,18 +285,21 @@ bool handle(char c, uint32_t now) {
             desk::endReply(now);
             return true;
         case 'm':
-            if (measureLeft == 0) {
-                startMeasure();
-                out.print(F("# measuring "));
-                out.print(cfg::COLOR_SAMPLES);
-                out.print(F(" readings, k = "));
-                out.print(measureK);
-                desk::endReply(now);
-            }
+        case 'd':
+            if (!busy) startMeasure(c == 'd', now);
+            return true;
+        case 'x':
+            if (busy) return true;
+            gainIdx = (gainIdx + 1) % 3;
+            if (sensorOk) sensorOk = writeGain();
+            out.print(F("# gain x"));
+            out.print(GAIN_VALUE[gainIdx]);
+            desk::endReply(now);
             return true;
         case 'l':
+            if (busy) return true;
             ledsOn = !ledsOn;
-            digitalWrite(cfg::COLOR_LED_PIN, ledsOn ? HIGH : LOW);
+            setLeds(ledsOn);
             out.print(ledsOn ? F("# LEDs ON") : F("# LEDs OFF"));
             desk::endReply(now);
             return true;
@@ -197,6 +318,26 @@ bool handle(char c, uint32_t now) {
         default:
             return false;
     }
+}
+
+void printReading(char tag, uint16_t i, uint16_t R, uint16_t G, uint16_t B, uint16_t C, uint32_t now) {
+    out.print(tag);
+    out.print(',');
+    if (tag == 'L') {
+        out.print(now);
+    } else {
+        out.print(measureK);
+        out.print(',');
+        out.print(i);
+    }
+    out.print(',');
+    out.print(R);
+    out.print(',');
+    out.print(G);
+    out.print(',');
+    out.print(B);
+    out.print(',');
+    out.println(C);
 }
 
 }  // namespace
@@ -232,6 +373,8 @@ void loop() {
     if (!readRegs(REG_RED_LSB, b, sizeof(b))) {
         out.println(F("# read failed (sensor unplugged?) - i to retry"));
         sensorOk = false;
+        phase = Phase::Idle;
+        setLeds(ledsOn);
         return;
     }
     const uint16_t R = b[0] | (b[1] << 8);
@@ -239,40 +382,19 @@ void loop() {
     const uint16_t B = b[4] | (b[5] << 8);
     const uint16_t C = b[6] | (b[7] << 8);
 
-    if (measureLeft > 0) {
-        out.print(F("C,"));
-        out.print(measureK);
-        out.print(',');
-        out.print(cfg::COLOR_SAMPLES - measureLeft + 1);
-    } else if (live) {
-        out.print(F("L,"));
-        out.print(now);
-    }
-    if (measureLeft > 0 || live) {
-        out.print(',');
-        out.print(R);
-        out.print(',');
-        out.print(G);
-        out.print(',');
-        out.print(B);
-        out.print(',');
-        out.println(C);
-    }
-
-    if (measureLeft > 0) {
-        if (C > 0) {
-            const float r = static_cast<float>(R) / C;
-            const float g = static_cast<float>(G) / C;
-            const float bl = static_cast<float>(B) / C;
-            sumR += r;  sqR += r * r;
-            sumG += g;  sqG += g * g;
-            sumB += bl; sqB += bl * bl;
-            sumC += C;
-            rawR += R;  rawG += G;  rawB += B;
-            if (C < cMin) cMin = C;
-            if (C > cMax) cMax = C;
-            ++nOk;
+    switch (phase) {
+        case Phase::Idle:
+            if (live) printReading('L', 0, R, G, B, C, now);
+            break;
+        case Phase::Settle:
+            if (--settleLeft == 0) phase = Phase::Collect;
+            break;
+        case Phase::Collect: {
+            const uint16_t i = cfg::COLOR_SAMPLES - collectLeft + 1;
+            printReading(stageOff ? 'O' : 'C', i, R, G, B, C, now);
+            (stageOff ? accOff : accOn).add(R, G, B, C);
+            if (--collectLeft == 0) batchDone();
+            break;
         }
-        if (--measureLeft == 0) finishMeasure();
     }
 }

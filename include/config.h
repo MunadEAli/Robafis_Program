@@ -59,6 +59,8 @@ constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // 66 (A12
 constexpr uint8_t  COLOR_I2C_ADDR   = 0x38;
 constexpr uint16_t COLOR_PERIOD_MS  = 200;    // the chip measures every 160 ms; read a little slower
 constexpr uint8_t  COLOR_SAMPLES    = 20;     // plan: each cube and card read 20 times
+constexpr uint8_t  COLOR_SETTLE_READS = 2;    // after switching the LEDs or gain, skip 2 readings (400 ms):
+                                              // the chip's measurement running at the switch is mixed
 constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instead of hanging the loop
 // Distance sweep (30 Nov 2026, tests/results/2026-11-30_color_distance.csv, no light shield): the cubes'
 // fingerprints are furthest apart at 1 cm, still well apart at 1.5 cm, limit 2 cm; from 3 cm the room light wins.
