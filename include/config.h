@@ -13,7 +13,7 @@ namespace cfg {
 // ---------- Firmware identity ----------
 // A macro, not a constexpr array, so the robot can print it with F(...) and keep it in flash
 // instead of SRAM.
-#define CFG_FW_VERSION "0.1.0"
+#define CFG_FW_VERSION "0.2.0"
 
 // ---------- Serial / Bluetooth ----------
 constexpr uint32_t SERIAL_BAUD = 115200;   // USB serial monitor

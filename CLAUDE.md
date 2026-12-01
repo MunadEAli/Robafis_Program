@@ -71,6 +71,7 @@ PC unit tests stay for the pure maths only (geometry, filters, strategy). They n
   - Phones and laptops connect over BLE, not classic Bluetooth: the device is `Makeblock_LE…`, with a custom profile of service `0000ffe1-…`, read (notify) `0000ffe2-…` and write `0000ffe3-…` (all `-0000-1000-8000-00805f9b34fb`). On Android, use Serial Bluetooth Terminal and long-press the device to set the custom profile.
   - MegaPi USB is COM8 on Munad's PC (CH340). COM3 is the PC's Intel port, never the board.
   - Still to do for step 3: measure the STOP round-trip time from the phone (plan: under 0.5 s).
+  - HMI protocol v1 (frozen 1 Dec 2026 with the HMI teammate): `docs/hmi_protocol.md`. Firmware side: `src/core/protocol.h` (frames), `src/core/mission.h` (states), `src/comm.cpp`; reference laptop client `tools/hmi_client.py` (Python, bleak), which also measures the STOP time.
 - The robot size is not final. Every mechanical dimension (body, wheels, arm, sensor positions) is a TBD value in `include/robot_design.h`. The mechanical teammate owns that file; `config.h` includes it, so the values are still `cfg::`. `test/test_robot_design` checks them against the limits below, and `docs/mechanical_interface.md` explains them to the teammate. The arm numbers refer to the grip point (the middle of the jaws).
   - Limits: width ≤ 16 cm and turn radius ≤ 12.5 cm, which gives ≤ 9.6 cm from the axle at 16 cm width.
   - These limits include the retracted arm and anything sticking out.

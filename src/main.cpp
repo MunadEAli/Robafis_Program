@@ -1,30 +1,30 @@
-// Step 1 - smoke test: proves the toolchain, upload and serial monitor all work.
+// ColonyAFIS robot firmware. Built and uploaded with:  pio run -e megapi -t upload
+// Every module has init() and update(now); nothing here waits (CLAUDE.md, architecture rule 3).
+//
+// Step I0 (plan): the HMI link only. START / STOP / RESUME change the robot's state and are
+// reported to the HMI; no motor is driven yet. LED: blinking = RUNNING, steady = stopped (safe).
 #include <Arduino.h>
-#include "config.h"
-#include "core/geometry.h"
+#include "comm.h"
+#include "hal.h"
+
+namespace {
+uint32_t lastLoopUs = 0;
+}
 
 void setup() {
-    pinMode(LED_BUILTIN, OUTPUT);
-    Serial.begin(cfg::SERIAL_BAUD);
-    Serial.println(F("ColonyAFIS smoke test: MegaPi alive"));
-
-    Serial.print(F("Envelope check - width fits: "));
-    Serial.print(geometry::widthFits(cfg::ROBOT_WIDTH_CM, cfg::MAX_WIDTH_CM) ? F("yes") : F("NO"));
-    Serial.print(F(", turn radius: "));
-    Serial.print(geometry::turnRadius(cfg::ROBOT_WIDTH_CM, cfg::ROBOT_FRONT_CM, cfg::ROBOT_REAR_CM));
-    Serial.print(F(" cm (max "));
-    Serial.print(cfg::MAX_TURN_RADIUS_CM);
-    Serial.println(F(" cm)"));
+    hal::init();
+    comm::init();
+    lastLoopUs = hal::nowUs();
 }
 
 void loop() {
-    static uint32_t last = 0;
-    const uint32_t now = millis();
-    if (now - last >= 500) {
-        last = now;
-        digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-        Serial.print(F("t = "));
-        Serial.print(now);
-        Serial.println(F(" ms"));
-    }
+    const uint32_t nowUs = hal::nowUs();
+    comm::noteLoopTime(nowUs - lastLoopUs);
+    lastLoopUs = nowUs;
+
+    const uint32_t now = hal::nowMs();
+    comm::update(now);
+
+    const bool safe = comm::mission().safe();
+    hal::led(safe ? true : ((now / 250) % 2 == 0));   // blink twice a second while RUNNING
 }
