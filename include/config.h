@@ -73,6 +73,19 @@ constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
 constexpr uint8_t  IMU_PORT         = 6;      // plugged in by Munad, 30 Nov 2026 (white I2C port)
+constexpr uint8_t  IMU_I2C_ADDR     = 0x68;
+constexpr uint8_t  IMU_DLPF_CFG     = 3;      // plan: on-chip low-pass 44 Hz
+constexpr float    IMU_GYRO_LSB_PER_DPS = 65.5f;    // +-500 deg/s range (datasheet)
+constexpr float    IMU_ACC_LSB_PER_G    = 16384.0f; // +-2 g range (datasheet)
+constexpr uint16_t IMU_PERIOD_MS    = 10;     // read and integrate the gyro 100 times a second
+constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s standing still
+
+// ---------- Line follower (Me Line Follower V2.2: two digital outputs, 0 = black, 1 = white) ----------
+// Port 5 is the only free port (6 IMU, 7 ultrasonic, 8 colour). Port 5 gave no ultrasonic echo on
+// 27 Nov (suspect the shield's 2x2 corner): the line follower test is also the port 5 test.
+constexpr uint8_t  LINE_PORT        = 5;      // TBD: confirm when Munad plugs it in
+constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
+constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
 
 // ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
 // Wiring by Munad, 30 Nov 2026. Left = the robot's left = the gripper and ultrasonic side.
