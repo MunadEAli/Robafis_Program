@@ -90,8 +90,11 @@ constexpr uint8_t  LINE_PORT        = 7;
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
 // Which eye is S1. Left/right = as seen standing behind the robot (wheel end), looking towards the
-// ball. 4 Dec 2026 hw_robot n test (sensor lowered by Munad): line under the left eye -> S1 = 0.
-constexpr bool     LINE_S1_IS_LEFT  = true;
+// ball. The 4 Dec n test said "line under the left eye -> S1 = 0", but that left was most likely
+// seen from the front. The line following runs of 4 Dec (logs/device-monitor-261204-164837.log)
+// show the opposite: while the robot turned left (IMU heading going up, front swinging left) the
+// line slid from S2 to S1, i.e. towards the robot's right, so S1 is the RIGHT eye.
+constexpr bool     LINE_S1_IS_LEFT  = false;
 // Same test: with the line between the eyes both read white, and sliding from one eye to the
 // other passes through white-white (0.44 s), so the eyes are farther apart than the 1 cm line.
 constexpr bool     LINE_EYES_WIDER_THAN_LINE = true;
@@ -141,9 +144,11 @@ constexpr uint8_t  ARM_PUSH_DEFAULT    = 1;      // 200 ms
 // The robot rides one EDGE of the line: one eye on black, the other on white. Speed = the a/d speed.
 // +1: drive ball first (line follower at the ball end, ahead of the wheels). -1: wheels first.
 constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball end (Munad, 4 Dec)
-// Which eye rides on the black: 'R' = right eye on the line, left eye on white (Munad, 4 Dec);
+// Which eye rides on the black: 'R' = right eye on the line, left eye on white;
 // 'L' = the opposite; 'A' = whichever edge the start sweep finds first.
-constexpr char     FOLLOW_EYE_ON_LINE  = 'R';
+// 'L': the eye Munad puts on the line is S2 (4 Dec runs), which is the robot's LEFT eye (see
+// LINE_S1_IS_LEFT). Seen from the front, facing the ball end, it is on the right.
+constexpr char     FOLLOW_EYE_ON_LINE  = 'L';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
 // Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
 constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;

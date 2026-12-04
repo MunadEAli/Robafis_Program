@@ -16,3 +16,6 @@ N,11979,0,1
 N,16365,1,1
 N,16808,1,0
 # Result: S1 = left eye; with the line between the eyes both read white -> eyes farther apart than the 1 cm line.
+# CORRECTION (4 Dec, line following runs, logs/device-monitor-261204-164837.log): while the robot turned
+# left (IMU heading 0 -> +3.5 deg) the line slid S2 -> white -> S1, i.e. towards the robot's right.
+# So S1 is the RIGHT eye (the "left" above was seen from the front). Config: LINE_S1_IS_LEFT = false.
