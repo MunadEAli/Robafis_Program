@@ -1,0 +1,267 @@
+// Edge line-following tests (src/core/line_follow.h) - run on the PC with:  pio test -e test
+#include <unity.h>
+#include "core/line_follow.h"
+
+using namespace linefollow;
+
+void setUp() {}
+void tearDown() {}
+
+static const Eyes WW{false, false};
+static const Eyes BW{true, false};    // left eye black
+static const Eyes WB{false, true};    // right eye black
+static const Eyes BB{true, true};
+
+static Params params() {
+    Params p;
+    p.searchPwm   = 90;
+    p.sweepPulses = 50;
+    p.basePwm     = 100;
+    p.softPwm     = 30;
+    p.hardPwm     = 70;
+    p.runMs       = 5000;
+    p.lostMs      = 800;
+    p.blackMs     = 600;
+    p.maxTurnDeg  = 45.0f;
+    return p;
+}
+
+// Feeds the same reading twice (5 ms apart) so the debounce accepts it; returns the 2nd output.
+static Wheels feed(Follower& f, uint32_t& t, Eyes e, int32_t encL = 0, int32_t encR = 0, float hdg = 0.0f) {
+    f.update(t, e, encL, encR, hdg);
+    t += 5;
+    const Wheels w = f.update(t, e, encL, encR, hdg);
+    t += 5;
+    return w;
+}
+
+// Starts with the line under the left eye: following begins at once.
+static Follower followingLeftEdge(uint32_t& t) {
+    Follower f(params());
+    f.start(t, 0, 0);
+    feed(f, t, BW);
+    return f;
+}
+
+void test_starts_following_when_one_eye_sees_black() {
+    uint32_t t = 1000;
+    Follower f = followingLeftEdge(t);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Follow);
+    TEST_ASSERT_TRUE(f.edge() == Edge::LineUnderLeftEye);
+    const Wheels w = feed(f, t, BW);
+    TEST_ASSERT_EQUAL_INT16(100, w.left);    // on the edge: straight
+    TEST_ASSERT_EQUAL_INT16(100, w.right);
+
+    Follower g(params());
+    g.start(t, 0, 0);
+    feed(g, t, WB);
+    TEST_ASSERT_TRUE(g.edge() == Edge::LineUnderRightEye);
+}
+
+void test_search_sweeps_left_right_left_then_gives_up() {
+    uint32_t t = 0;
+    Follower f(params());
+    f.start(t, 1000, 2000);                   // encoder counts need not start at 0
+    Wheels w = feed(f, t, WW, 1000, 2000);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Search);
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);            // spin left first
+
+    w = feed(f, t, WW, 1000 - 49, 2000 + 49);
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);            // not yet one sweep
+    w = feed(f, t, WW, 1000 - 50, 2000 + 50);
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);            // one sweep left: now right
+
+    w = feed(f, t, WW, 1000 - 50 + 99, 2000 + 50 - 99);
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);            // right sweep is twice as long
+    w = feed(f, t, WW, 1000 + 50, 2000 - 50);
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);            // back left, to the middle
+
+    w = feed(f, t, WW, 1000, 2000);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Ended);
+    TEST_ASSERT_TRUE(f.result() == Result::NoLine);
+    TEST_ASSERT_EQUAL_INT16(0, w.left);
+    TEST_ASSERT_EQUAL_INT16(0, w.right);
+}
+
+void test_search_finds_line_during_sweep() {
+    uint32_t t = 0;
+    Follower f(params());
+    f.start(t, 0, 0);
+    feed(f, t, WW, -20, 20);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Search);
+    feed(f, t, WB, -30, 30);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Follow);
+    TEST_ASSERT_TRUE(f.edge() == Edge::LineUnderRightEye);
+}
+
+// Line under the left eye: the line is on the robot's left.
+void test_steering_left_edge() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+
+    Wheels w = feed(f, t, WW);                // drifted right, off the line: turn left (soft)
+    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
+    TEST_ASSERT_EQUAL_INT16(70, w.left);
+    TEST_ASSERT_EQUAL_INT16(130, w.right);
+
+    w = feed(f, t, BW);                        // back on the edge
+    TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
+    TEST_ASSERT_EQUAL_INT16(w.left, w.right);
+
+    w = feed(f, t, BB);                        // onto the line: turn right (soft)
+    TEST_ASSERT_TRUE(f.place() == Place::OnLine);
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    TEST_ASSERT_EQUAL_INT16(70, w.right);
+
+    w = feed(f, t, WB);                        // crossed: turn right (hard)
+    TEST_ASSERT_TRUE(f.place() == Place::Crossed);
+    TEST_ASSERT_EQUAL_INT16(170, w.left);
+    TEST_ASSERT_EQUAL_INT16(30, w.right);
+
+    w = feed(f, t, WW);                        // past the line: still turn right (hard), not left
+    TEST_ASSERT_TRUE(f.place() == Place::OffFar);
+    TEST_ASSERT_EQUAL_INT16(170, w.left);
+    TEST_ASSERT_EQUAL_INT16(30, w.right);
+
+    feed(f, t, WB);
+    feed(f, t, BB);
+    w = feed(f, t, BW);
+    w = feed(f, t, WW);                        // came back to our side: W W is near again
+    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
+    TEST_ASSERT_TRUE(w.right > w.left);
+}
+
+// Line under the right eye: everything mirrored.
+void test_steering_right_edge() {
+    uint32_t t = 0;
+    Follower f(params());
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    Wheels w = feed(f, t, WW);                 // off on our side (left of the line): turn right
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    TEST_ASSERT_EQUAL_INT16(70, w.right);
+    w = feed(f, t, BB);                        // onto the line: turn left
+    TEST_ASSERT_EQUAL_INT16(70, w.left);
+    TEST_ASSERT_EQUAL_INT16(130, w.right);
+    w = feed(f, t, BW);                        // crossed: turn left hard
+    TEST_ASSERT_TRUE(f.place() == Place::Crossed);
+    TEST_ASSERT_EQUAL_INT16(30, w.left);
+    TEST_ASSERT_EQUAL_INT16(170, w.right);
+}
+
+void test_single_glitch_is_ignored() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    f.update(t, WW, 0, 0, 0.0f);               // one odd reading
+    t += 5;
+    const Wheels w = f.update(t, BW, 0, 0, 0.0f);
+    TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
+    TEST_ASSERT_EQUAL_INT16(w.left, w.right);
+}
+
+void test_line_lost_stops() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    feed(f, t, WW);                             // white since about t
+    const uint32_t whiteFrom = t - 5;
+    while (t - whiteFrom < 790) feed(f, t, WW);
+    TEST_ASSERT_TRUE(f.active());
+    while (t - whiteFrom < 820) feed(f, t, WW);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Ended);
+    TEST_ASSERT_TRUE(f.result() == Result::Lost);
+    const Wheels w = f.update(t, WW, 0, 0, 0.0f);
+    TEST_ASSERT_EQUAL_INT16(0, w.left);
+    TEST_ASSERT_EQUAL_INT16(0, w.right);
+}
+
+void test_black_too_long_stops() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    for (int i = 0; i < 70; ++i) feed(f, t, BB);   // 700 ms on black
+    TEST_ASSERT_TRUE(f.result() == Result::OnBlack);
+}
+
+void test_short_excursions_do_not_stop() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    for (int k = 0; k < 20; ++k) {                // 4 s of wobbling around the edge
+        for (int i = 0; i < 5; ++i) feed(f, t, WW);
+        for (int i = 0; i < 5; ++i) feed(f, t, BW);
+        for (int i = 0; i < 5; ++i) feed(f, t, BB);
+        for (int i = 0; i < 5; ++i) feed(f, t, BW);
+    }
+    TEST_ASSERT_TRUE(f.active());
+}
+
+void test_time_up() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    while (f.active() && t < 6000) feed(f, t, BW);
+    TEST_ASSERT_TRUE(f.result() == Result::TimeUp);
+    TEST_ASSERT_UINT32_WITHIN(15, 5000, f.followMs());
+    TEST_ASSERT_UINT32_WITHIN(15, 5000, f.msIn(Place::OnEdge));
+}
+
+void test_turning_too_much_stops() {
+    uint32_t t = 0;
+    Follower f(params());
+    f.start(t, 0, 0);
+    feed(f, t, BW, 0, 0, 10.0f);               // following starts at heading 10
+    feed(f, t, BW, 0, 0, 50.0f);               // 40 deg: still fine
+    TEST_ASSERT_TRUE(f.active());
+    feed(f, t, BW, 0, 0, -40.0f);              // 50 deg the other way
+    TEST_ASSERT_TRUE(f.result() == Result::TurnedTooMuch);
+
+    Params p = params();
+    p.maxTurnDeg = 0.0f;                       // check switched off (no IMU)
+    Follower g(p);
+    g.start(t, 0, 0);
+    feed(g, t, BW, 0, 0, 0.0f);
+    feed(g, t, BW, 0, 0, 170.0f);
+    TEST_ASSERT_TRUE(g.active());
+}
+
+void test_stop_and_time_accounting() {
+    uint32_t t = 0;
+    Follower f = followingLeftEdge(t);
+    for (int i = 0; i < 10; ++i) feed(f, t, BW);   // 100 ms
+    for (int i = 0; i < 10; ++i) feed(f, t, BB);   // 100 ms
+    f.stop(t);
+    TEST_ASSERT_TRUE(f.result() == Result::Stopped);
+    TEST_ASSERT_FALSE(f.active());
+    const uint32_t sum = f.msIn(Place::OffNear) + f.msIn(Place::OnEdge) + f.msIn(Place::OnLine) +
+                         f.msIn(Place::Crossed) + f.msIn(Place::OffFar);
+    TEST_ASSERT_EQUAL_UINT32(f.followMs(), sum);
+    TEST_ASSERT_UINT32_WITHIN(10, 100, f.msIn(Place::OnLine));
+}
+
+void test_pwm_is_clamped() {
+    uint32_t t = 0;
+    Params p = params();
+    p.basePwm = 220;
+    p.hardPwm = 100;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, BW);
+    const Wheels w = feed(f, t, WB);           // crossed: 220 + 100 would be 320
+    TEST_ASSERT_EQUAL_INT16(255, w.left);
+    TEST_ASSERT_EQUAL_INT16(120, w.right);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_starts_following_when_one_eye_sees_black);
+    RUN_TEST(test_search_sweeps_left_right_left_then_gives_up);
+    RUN_TEST(test_search_finds_line_during_sweep);
+    RUN_TEST(test_steering_left_edge);
+    RUN_TEST(test_steering_right_edge);
+    RUN_TEST(test_single_glitch_is_ignored);
+    RUN_TEST(test_line_lost_stops);
+    RUN_TEST(test_black_too_long_stops);
+    RUN_TEST(test_short_excursions_do_not_stop);
+    RUN_TEST(test_time_up);
+    RUN_TEST(test_turning_too_much_stops);
+    RUN_TEST(test_stop_and_time_accounting);
+    RUN_TEST(test_pwm_is_clamped);
+    return UNITY_END();
+}

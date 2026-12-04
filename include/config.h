@@ -86,6 +86,9 @@ constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s stan
 constexpr uint8_t  LINE_PORT        = 5;      // TBD: confirm when Munad plugs it in
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
+// Which eye is S1, by the robot's own left (gripper/ultrasonic side). TBD: hw_robot n test with
+// the line under the left eye only.
+constexpr bool     LINE_S1_IS_LEFT  = true;
 
 // ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
 // Wiring by Munad, 30 Nov 2026. Left = the robot's left = the gripper and ultrasonic side.
@@ -106,6 +109,29 @@ constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by it
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
+// ---------- Line following, first try (hw_robot key g, src/core/line_follow.h) ----------
+// The robot rides one EDGE of the line: one eye on black, the other on white. Speed = the a/d speed.
+// +1: drive ball first (line follower at the ball end, ahead of the wheels). -1: wheels first.
+constexpr int8_t   FOLLOW_DIRECTION    = 1;      // TBD: where Munad mounted the line follower
+constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
+constexpr uint8_t  FOLLOW_SEARCH_PWM   = 100;    // spin speed while looking for the line at the start
+constexpr float    FOLLOW_SWEEP_DEG    = 25.0f;  // look this far left and right of the start heading
+// Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
+// soft = one step off the edge, hard = after crossing the line.
+constexpr uint8_t  FOLLOW_STEER_PRESETS = 3;
+constexpr uint8_t  FOLLOW_SOFT_PWM[FOLLOW_STEER_PRESETS] = {20, 35, 50};
+constexpr uint8_t  FOLLOW_HARD_PWM[FOLLOW_STEER_PRESETS] = {50, 70, 100};
+constexpr uint8_t  FOLLOW_STEER_DEFAULT = 1;
+// Run lengths (t key cycles them): following stops by itself after this.
+constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
+constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
+constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 1;
+// Stops that keep the robot from wandering around the arena:
+constexpr uint16_t FOLLOW_LOST_MS      = 800;    // both eyes white this long: line lost (plan: 10 cm)
+constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: not a 1 cm line (plan: 1.5 cm)
+constexpr float    FOLLOW_MAX_TURN_DEG = 45.0f;  // the colony line is straight: more turn = not on it (IMU)
+constexpr uint16_t FOLLOW_REPORT_MS    = 100;    // L line period while following
+
 // ---------- Link supervision ----------
 constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
 constexpr uint16_t STOP_LATENCY_MAX_MS = 500;   // desk test 1: phone STOP must show up within this
@@ -124,6 +150,11 @@ constexpr float CUBE_SIZE_CM                = 3.0f;   // resource cube edge
 constexpr float ENC_PULSES_PER_REV = 8.0f;    // encoder pulses per motor-shaft turn
 constexpr float DRIVE_GEAR_RATIO   = 46.67f;  // 185 rpm motors (check motor label)
 constexpr float ARM_GEAR_RATIO     = 75.0f;   // 86 rpm motor (check motor label)
+// Wheel pulses for a 1 degree spin on the spot (each wheel rolls (base/2) x angle). From the TBD
+// numbers above: about 2.1. TBD: measure with hw_robot l/r and the IMU heading.
+constexpr float SPIN_PULSES_PER_DEG =
+    (WHEEL_BASE_CM / 2.0f) * (3.14159265f / 180.0f) / (3.14159265f * WHEEL_DIAMETER_CM)
+    * ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO;
 
 // ---------- Timing ----------
 constexpr uint16_t CONTROL_PERIOD_MS = 10;    // main control loop, 100 Hz

@@ -1,5 +1,5 @@
-// Robot test (assembled robot, 30 Nov 2026): motors, encoders, ultrasonic, line follower and IMU.
-// Colour sensor keys come next, in this same program.
+// Robot test (assembled robot, 30 Nov 2026): motors, encoders, ultrasonic, line follower and IMU,
+// and the first line following (4 Dec 2026). Colour sensor keys come next, in this same program.
 //
 //   Upload:  pio run -e hw_robot -t upload      (battery pack ON: USB alone cannot turn the motors)
 //   Monitor: pio device monitor -e hw_robot
@@ -15,12 +15,22 @@
 //   f forward   b backward   l spin left   r spin right
 // Other: a faster  d slower  z encoders to 0  p status  v version  h help
 // Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate
+// Line following (src/core/line_follow.h): g go = search the line, then follow its edge
+//   t run time 3/5/10/20 s   x steering strength 1/2/3   (speed = a/d)
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
 //     enc = encoder pulses since the last z, speed = pulses per second
 // When it stops:
 //   T,<ran ms>,<pulses 1>,<pulses 2>,<pulses 3>     pulses gained during this run
+//   # turned <deg> deg (IMU)                         heading change during the run, + = left
+//
+// While line following, on every change and 10 times a second:
+//   L,<t ms>,<SEARCH or place>,<left eye>,<right eye>,<pwm left>,<pwm right>,<heading>
+//     place = OFF_NEAR, EDGE, ON_LINE, CROSSED, OFF_FAR; eyes B = black, W = white
+// When it ends:
+//   R,<result>,<edge>,<follow ms>,<ms off near>,<ms edge>,<ms on line>,<ms crossed>,<ms off far>,
+//     <pulses left>,<pulses right>,<turned deg since g>
 // Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
@@ -33,6 +43,7 @@
 #include <Wire.h>
 #include <MeMegaPi.h>
 #include "config.h"
+#include "core/line_follow.h"
 #include "desk_io.h"
 
 namespace {
@@ -68,6 +79,24 @@ uint32_t lastLineMs  = 0;
 uint8_t readLine() {
     return (digitalRead(cfg::LINE_PIN_S1) << 1) | digitalRead(cfg::LINE_PIN_S2);
 }
+
+// The same two sensors as the robot's left and right eye (0 on the pin = black).
+linefollow::Eyes readEyes() {
+    const bool s1Black = digitalRead(cfg::LINE_PIN_S1) == LOW;
+    const bool s2Black = digitalRead(cfg::LINE_PIN_S2) == LOW;
+    return cfg::LINE_S1_IS_LEFT ? linefollow::Eyes{s1Black, s2Black} : linefollow::Eyes{s2Black, s1Black};
+}
+
+// ---------- Line following (g) ----------
+linefollow::Follower follower;
+uint8_t  steerIdx          = cfg::FOLLOW_STEER_DEFAULT;
+uint8_t  runIdx            = cfg::FOLLOW_RUN_DEFAULT;
+uint32_t lastFollowMs      = 0;
+uint32_t lastFollowPrintMs = 0;
+linefollow::Phase lastPhase = linefollow::Phase::Idle;
+linefollow::Place lastPlace = linefollow::Place::OffNear;
+long     followEnc0[2]     = {0, 0};
+float    followHeading0    = 0.0f;
 
 // ---------- IMU (MPU-6050) ----------
 constexpr uint8_t MPU_PWR_MGMT_1   = 0x6B;
@@ -131,6 +160,7 @@ float gyro(uint8_t i) { return imuRaw[4 + i] / cfg::IMU_GYRO_LSB_PER_DPS; }  // 
 int16_t  pwm[N]      = {0, 0, 0};
 uint8_t  speedPwm    = cfg::HW_PWM_START;
 bool     running     = false;
+float    runHeading0 = 0.0f;
 uint32_t runStartMs  = 0;
 uint32_t runLimitMs  = 0;
 long     runStart[N] = {0, 0, 0};
@@ -143,7 +173,117 @@ void applyPwm() {
     for (uint8_t i = 0; i < N; ++i) motor[i]->setMotorPwm(pwm[i]);
 }
 
+// ---------- Line following: names and reports (names in flash, F(), to save SRAM) ----------
+const __FlashStringHelper* placeName(linefollow::Place p) {
+    switch (p) {
+        case linefollow::Place::OffNear: return F("OFF_NEAR");
+        case linefollow::Place::OnEdge:  return F("EDGE");
+        case linefollow::Place::OnLine:  return F("ON_LINE");
+        case linefollow::Place::Crossed: return F("CROSSED");
+        case linefollow::Place::OffFar:  return F("OFF_FAR");
+    }
+    return F("?");
+}
+
+const __FlashStringHelper* resultName(linefollow::Result r) {
+    switch (r) {
+        case linefollow::Result::TimeUp:        return F("TIME_UP");
+        case linefollow::Result::NoLine:        return F("NO_LINE_FOUND");
+        case linefollow::Result::Lost:          return F("LINE_LOST");
+        case linefollow::Result::OnBlack:       return F("BLACK_TOO_LONG");
+        case linefollow::Result::TurnedTooMuch: return F("TURNED_TOO_MUCH");
+        case linefollow::Result::Stopped:       return F("STOPPED");
+        case linefollow::Result::None:          break;
+    }
+    return F("-");
+}
+
+const __FlashStringHelper* resultWhy(linefollow::Result r) {
+    switch (r) {
+        case linefollow::Result::TimeUp:        return F("followed for the whole run time");
+        case linefollow::Result::NoLine:        return F("the sweep found no line: put one eye over the line and try again");
+        case linefollow::Result::Lost:          return F("both eyes on white too long: the robot left the line");
+        case linefollow::Result::OnBlack:       return F("both eyes on black too long: a crossing line, the boundary or a black area");
+        case linefollow::Result::TurnedTooMuch: return F("the heading turned too much: it was not riding a straight line");
+        case linefollow::Result::Stopped:       return F("stopped by a key");
+        case linefollow::Result::None:          break;
+    }
+    return F("-");
+}
+
+void printFollowLine(uint32_t now, const linefollow::Wheels& w) {
+    const linefollow::Eyes e = follower.eyes();
+    out.print(F("L,"));
+    out.print(now);
+    out.print(',');
+    if (follower.phase() == linefollow::Phase::Search) out.print(F("SEARCH"));
+    else                                               out.print(placeName(follower.place()));
+    out.print(',');
+    out.print(e.leftBlack ? 'B' : 'W');
+    out.print(',');
+    out.print(e.rightBlack ? 'B' : 'W');
+    out.print(',');
+    out.print(w.left);
+    out.print(',');
+    out.print(w.right);
+    out.print(',');
+    out.println(headingDeg, 1);
+}
+
+void printPercent(const __FlashStringHelper* label, linefollow::Place p, uint32_t total) {
+    out.print(label);
+    out.print(follower.msIn(p) * 100UL / total);
+    out.print(F(" %"));
+}
+
+void printFollowResult() {
+    const uint32_t ms = follower.followMs();
+    out.print(F("R,"));
+    out.print(resultName(follower.result()));
+    out.print(',');
+    switch (follower.edge()) {
+        case linefollow::Edge::LineUnderLeftEye:  out.print(F("LEFT_EYE_ON_LINE"));  break;
+        case linefollow::Edge::LineUnderRightEye: out.print(F("RIGHT_EYE_ON_LINE")); break;
+        case linefollow::Edge::None:              out.print(F("NONE"));              break;
+    }
+    out.print(',');
+    out.print(ms);
+    for (uint8_t i = 0; i < linefollow::PLACES; ++i) {
+        out.print(',');
+        out.print(follower.msIn(static_cast<linefollow::Place>(i)));
+    }
+    out.print(',');
+    out.print(readPulses(0) - followEnc0[0]);
+    out.print(',');
+    out.print(readPulses(1) - followEnc0[1]);
+    out.print(',');
+    out.println(headingDeg - followHeading0, 1);
+
+    out.print(F("# line following ended: "));
+    out.println(resultWhy(follower.result()));
+    if (ms > 0) {
+        out.print(F("# followed "));
+        out.print(ms / 1000.0f, 1);
+        out.print(F(" s:"));
+        printPercent(F(" on the edge "), linefollow::Place::OnEdge, ms);
+        printPercent(F(", off on our side "), linefollow::Place::OffNear, ms);
+        printPercent(F(", on the line "), linefollow::Place::OnLine, ms);
+        printPercent(F(", crossed "), linefollow::Place::Crossed, ms);
+        printPercent(F(", past the line "), linefollow::Place::OffFar, ms);
+        out.println();
+    }
+}
+
+void stopFollow(uint32_t now) {        // a key stopped it
+    follower.stop(now);
+    for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
+    applyPwm();
+    printFollowResult();
+}
+
 void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now) {
+    if (follower.active()) stopFollow(now);
+    runHeading0 = headingDeg;
     pwm[0] = p1;
     pwm[1] = p2;
     pwm[2] = p3;
@@ -180,6 +320,11 @@ void stopAll(uint32_t now, const __FlashStringHelper* why) {
         out.print(readPulses(i) - runStart[i]);
     }
     out.println();
+    if (imuOk) {
+        out.print(F("# turned "));
+        out.print(headingDeg - runHeading0, 1);
+        out.println(F(" deg (IMU, + = left)"));
+    }
     out.print(F("# stopped: "));
     out.println(why);
 }
@@ -220,11 +365,90 @@ float usCm() {
     return us / 58.0f;
 }
 
+// ---------- Line following: start and run ----------
+linefollow::Params followParams() {
+    linefollow::Params p;
+    p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
+    p.sweepPulses = static_cast<int32_t>(cfg::FOLLOW_SWEEP_DEG * cfg::SPIN_PULSES_PER_DEG + 0.5f);
+    p.basePwm     = speedPwm;
+    p.softPwm     = cfg::FOLLOW_SOFT_PWM[steerIdx];
+    p.hardPwm     = cfg::FOLLOW_HARD_PWM[steerIdx];
+    p.runMs       = cfg::FOLLOW_RUN_MS[runIdx];
+    p.lostMs      = cfg::FOLLOW_LOST_MS;
+    p.blackMs     = cfg::FOLLOW_BLACK_MS;
+    p.maxTurnDeg  = imuOk ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;   // no IMU: no heading check
+    return p;
+}
+
+void startFollow(uint32_t now) {
+    if (running) stopAll(now, F("line following starts"));
+    follower.setParams(followParams());
+    followEnc0[0]  = readPulses(0);
+    followEnc0[1]  = readPulses(1);
+    followHeading0 = headingDeg;
+    follower.start(now, followEnc0[0], followEnc0[1]);
+    lastFollowMs      = now - cfg::FOLLOW_PERIOD_MS;   // first update at once
+    lastFollowPrintMs = now;
+    lastPhase         = linefollow::Phase::Search;
+
+    const linefollow::Params& p = follower.params();
+    out.print(F("# line following: search +-"));
+    out.print(cfg::FOLLOW_SWEEP_DEG, 0);
+    out.print(F(" deg ("));
+    out.print(p.sweepPulses);
+    out.print(F(" pulses), then follow for "));
+    out.print(p.runMs / 1000);
+    out.print(F(" s at PWM "));
+    out.print(p.basePwm);
+    out.print(F(", steering "));
+    out.print(steerIdx + 1);
+    out.print(F(" (soft "));
+    out.print(p.softPwm);
+    out.print(F(", hard "));
+    out.print(p.hardPwm);
+    out.print(F(")"));
+    if (!imuOk) out.print(F(", no IMU: no heading check"));
+    out.print(F(". s or space stops"));
+    desk::endReply(now);
+    out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
+}
+
+void updateFollow(uint32_t now) {
+    if (!follower.active() || now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
+    lastFollowMs = now;
+    const linefollow::Wheels w =
+        follower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
+    // The follower speaks of "forward" along the line; the signs turn that into each motor's PWM.
+    pwm[0] = w.left * cfg::FOLLOW_DIRECTION * cfg::DRIVE_LEFT_SIGN;
+    pwm[1] = w.right * cfg::FOLLOW_DIRECTION * cfg::DRIVE_RIGHT_SIGN;
+    pwm[2] = 0;
+    applyPwm();
+
+    const linefollow::Phase ph = follower.phase();
+    if (ph == linefollow::Phase::Ended) {
+        printFollowLine(now, w);
+        printFollowResult();
+        return;
+    }
+    if (ph != lastPhase) {
+        out.println(follower.edge() == linefollow::Edge::LineUnderLeftEye
+                        ? F("# line found: LEFT eye on the line (riding its right edge), following")
+                        : F("# line found: RIGHT eye on the line (riding its left edge), following"));
+    }
+    if (ph != lastPhase || follower.place() != lastPlace || now - lastFollowPrintMs >= cfg::FOLLOW_REPORT_MS) {
+        lastPhase         = ph;
+        lastPlace         = follower.place();
+        lastFollowPrintMs = now;
+        printFollowLine(now, w);
+    }
+}
+
 void printHelp() {
     out.println(F("# 1/q left wheel +/-, 2/w right wheel +/-, 3/e arm +/- (raw direction)"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
+    out.println(F("# g line following (search, then follow the edge), t run time, x steering strength"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -238,7 +462,10 @@ void printStatus(uint32_t now) {
     }
     out.print(F(", ultrasonic "));
     out.print(usCm(), 1);
-    out.print(F(" cm"));
+    out.print(F(" cm, line follow run "));
+    out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
+    out.print(F(" s, steering "));
+    out.print(steerIdx + 1);
     desk::endReply(now);
 }
 
@@ -249,8 +476,31 @@ bool handle(char c, uint32_t now) {
     switch (c) {
         case 's':
         case ' ':
+            if (follower.active()) stopFollow(now);
             stopAll(now, F("STOP command"));
             out.print(F("# all motors off"));
+            desk::endReply(now);
+            return true;
+        case 'g':
+            startFollow(now);
+            return true;
+        case 't':
+            runIdx = (runIdx + 1) % cfg::FOLLOW_RUN_CHOICES;
+            out.print(F("# line following run time "));
+            out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
+            out.print(F(" s"));
+            desk::endReply(now);
+            return true;
+        case 'x':
+            steerIdx = (steerIdx + 1) % cfg::FOLLOW_STEER_PRESETS;
+            out.print(F("# steering "));
+            out.print(steerIdx + 1);
+            out.print(F(" of "));
+            out.print(cfg::FOLLOW_STEER_PRESETS);
+            out.print(F(": soft "));
+            out.print(cfg::FOLLOW_SOFT_PWM[steerIdx]);
+            out.print(F(", hard "));
+            out.print(cfg::FOLLOW_HARD_PWM[steerIdx]);
             desk::endReply(now);
             return true;
         case '1': start( p, 0, 0, cfg::HW_RUN_MS, now); return true;
@@ -361,6 +611,13 @@ void setup() {
     out.print(cfg::LINE_PIN_S2);
     out.print(F("), IMU port "));
     out.println(cfg::IMU_PORT);
+    out.print(F("# config: wheel signs left "));
+    out.print(cfg::DRIVE_LEFT_SIGN);
+    out.print(F(" right "));
+    out.print(cfg::DRIVE_RIGHT_SIGN);
+    out.print(cfg::LINE_S1_IS_LEFT ? F(", S1 = left eye") : F(", S1 = right eye"));
+    out.println(cfg::FOLLOW_DIRECTION > 0 ? F(", line following drives ball first")
+                                          : F(", line following drives wheels first"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
 
@@ -375,6 +632,7 @@ void setup() {
 void loop() {
     const uint32_t now = millis();
     desk::poll(now, handle);
+    updateFollow(now);
 
     if (running) {
         if (now - runStartMs >= runLimitMs) {

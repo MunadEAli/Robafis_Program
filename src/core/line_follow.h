@@ -1,0 +1,227 @@
+#pragma once
+// Line following on ONE EDGE of the 1 cm line. Pure logic, no Arduino: tested on the PC by
+// test/test_line_follow. The desk program hw_robot (key g) runs it on the robot.
+//
+// Why an edge: the line follower's two eyes are closer together than the line is wide (both
+// read black when centred, desk test 1 Dec 2026). Riding one edge, one eye sees black and the
+// other white, and every reading then says which way to steer.
+//
+// Places across the line, for the edge with the line under the LEFT eye ("in" eye = left,
+// "out" eye = right), going from the robot's own side (near) to the far side:
+//
+//   in  out
+//   W   W    OFF_NEAR   off the line on our side      -> turn towards the line (soft)
+//   B   W    ON_EDGE    the target                    -> straight
+//   B   B    ON_LINE    too far onto the line         -> turn back (soft)
+//   W   B    CROSSED    went over the line            -> turn back (hard)
+//   W   W    OFF_FAR    past the line on the far side -> turn back (hard)
+//
+// W W is either OFF_NEAR or OFF_FAR: the last reading tells them apart (the plan's "only the
+// history tells them apart"). For the other edge, swap left and right.
+//
+// Start (SEARCH): spin slowly left one sweep, right two sweeps, left one sweep (back to the
+// middle) until exactly one eye sees black. That edge is then followed (FOLLOW) for runMs.
+//
+// Not wandering around the arena: the run ends with a stop if
+//   - both eyes see white for lostMs     (LINE_LOST)
+//   - both eyes see black for blackMs    (BLACK_TOO_LONG: a crossing line or the boundary)
+//   - the heading turns more than maxTurnDeg from where following began (TURNED_TOO_MUCH;
+//     the colony line is straight)
+//   - the search finds nothing           (NO_LINE_FOUND)
+
+#include <math.h>
+#include <stdint.h>
+
+namespace linefollow {
+
+struct Eyes {               // what each eye sees, by the robot's own left and right
+    bool leftBlack;
+    bool rightBlack;
+};
+
+struct Wheels {             // requested PWM per wheel, + = this wheel rolls the robot forward
+    int16_t left;
+    int16_t right;
+};
+
+struct Params {
+    int16_t  searchPwm;     // wheel PWM while spinning to find the line
+    int32_t  sweepPulses;   // one sweep, in wheel pulses (average of both wheels)
+    int16_t  basePwm;       // both wheels when on the edge
+    int16_t  softPwm;       // taken from one wheel and given to the other: small correction
+    int16_t  hardPwm;       // the same after crossing the line
+    uint32_t runMs;         // follow this long, then stop
+    uint32_t lostMs;        // both eyes white this long: stop
+    uint32_t blackMs;       // both eyes black this long: stop
+    float    maxTurnDeg;    // largest heading change allowed while following; 0 = not checked
+};
+
+enum class Phase : uint8_t { Idle, Search, Follow, Ended };
+enum class Result : uint8_t { None, TimeUp, NoLine, Lost, OnBlack, TurnedTooMuch, Stopped };
+enum class Edge : uint8_t { None, LineUnderLeftEye, LineUnderRightEye };
+enum class Place : uint8_t { OffNear, OnEdge, OnLine, Crossed, OffFar };
+constexpr uint8_t PLACES = 5;
+
+constexpr int16_t PWM_LIMIT = 255;
+
+class Follower {
+public:
+    Follower() = default;
+    explicit Follower(const Params& p) : p_(p) {}
+
+    void setParams(const Params& p) { p_ = p; }
+    const Params& params() const { return p_; }
+
+    // Begins the search. enc* = the wheels' encoder counts now (any sign convention).
+    void start(uint32_t now, int32_t encLeft, int32_t encRight) {
+        phase_       = Phase::Search;
+        result_      = Result::None;
+        edge_        = Edge::None;
+        place_       = Place::OffNear;
+        near_        = true;
+        sweep_       = 0;
+        markLeft_    = encLeft;
+        markRight_   = encRight;
+        haveRaw_     = false;
+        followStart_ = placeSince_ = last_ = endedAt_ = now;
+        for (uint8_t i = 0; i < PLACES; ++i) msIn_[i] = 0;
+    }
+
+    // A stop from outside (key, phone, HMI).
+    void stop(uint32_t now) {
+        if (phase_ == Phase::Follow) account(now);
+        if (active()) end(now, Result::Stopped);
+    }
+
+    // Call every few ms. Returns the wheel PWM to apply ({0, 0} once the run has ended).
+    Wheels update(uint32_t now, Eyes raw, int32_t encLeft, int32_t encRight, float headingDeg = 0.0f) {
+        // Two-sample debounce: a reading counts once two in a row agree.
+        if (!haveRaw_) {
+            eyes_    = raw;
+            haveRaw_ = true;
+        } else if (raw.leftBlack == lastRaw_.leftBlack && raw.rightBlack == lastRaw_.rightBlack) {
+            eyes_ = raw;
+        }
+        lastRaw_ = raw;
+
+        if (phase_ == Phase::Search) return search(now, encLeft, encRight, headingDeg);
+        if (phase_ == Phase::Follow) return follow(now, headingDeg);
+        return Wheels{0, 0};
+    }
+
+    bool     active() const { return phase_ == Phase::Search || phase_ == Phase::Follow; }
+    Phase    phase() const { return phase_; }
+    Result   result() const { return result_; }
+    Edge     edge() const { return edge_; }
+    Place    place() const { return place_; }
+    Eyes     eyes() const { return eyes_; }      // the debounced reading
+    // Time spent in each place while following, and the total (until now, or until the end).
+    uint32_t msIn(Place p) const { return msIn_[static_cast<uint8_t>(p)]; }
+    uint32_t followMs() const {
+        if (edge_ == Edge::None) return 0;
+        return (phase_ == Phase::Ended ? endedAt_ : last_) - followStart_;
+    }
+
+private:
+    static int32_t abs32(int32_t v) { return v < 0 ? -v : v; }
+    static int16_t clampPwm(int32_t v) {
+        return static_cast<int16_t>(v > PWM_LIMIT ? PWM_LIMIT : (v < -PWM_LIMIT ? -PWM_LIMIT : v));
+    }
+
+    void end(uint32_t now, Result r) {
+        phase_   = Phase::Ended;
+        result_  = r;
+        endedAt_ = now;
+    }
+
+    void account(uint32_t now) {
+        msIn_[static_cast<uint8_t>(place_)] += now - last_;
+        last_ = now;
+    }
+
+    Wheels search(uint32_t now, int32_t encLeft, int32_t encRight, float headingDeg) {
+        if (eyes_.leftBlack != eyes_.rightBlack) {            // exactly one eye on black: an edge
+            edge_         = eyes_.leftBlack ? Edge::LineUnderLeftEye : Edge::LineUnderRightEye;
+            phase_        = Phase::Follow;
+            place_        = Place::OnEdge;
+            near_         = true;
+            followStart_  = placeSince_ = last_ = now;
+            headingStart_ = headingDeg;
+            return follow(now, headingDeg);
+        }
+        // Sweeps: left 1, right 2, left 1 (back to where it started). Then give up.
+        const int32_t moved = (abs32(encLeft - markLeft_) + abs32(encRight - markRight_)) / 2;
+        const int32_t goal  = (sweep_ == 1 ? 2 : 1) * p_.sweepPulses;
+        if (moved >= goal) {
+            if (++sweep_ >= 3) {
+                end(now, Result::NoLine);
+                return Wheels{0, 0};
+            }
+            markLeft_  = encLeft;
+            markRight_ = encRight;
+        }
+        const int16_t s = p_.searchPwm;
+        return sweep_ == 1 ? Wheels{s, static_cast<int16_t>(-s)}     // spin right
+                           : Wheels{static_cast<int16_t>(-s), s};    // spin left
+    }
+
+    Place classify() const {
+        const bool leftIsIn = (edge_ == Edge::LineUnderLeftEye);
+        const bool in  = leftIsIn ? eyes_.leftBlack : eyes_.rightBlack;
+        const bool out = leftIsIn ? eyes_.rightBlack : eyes_.leftBlack;
+        if (in && !out) return Place::OnEdge;
+        if (in && out)  return Place::OnLine;
+        if (out)        return Place::Crossed;
+        return near_ ? Place::OffNear : Place::OffFar;
+    }
+
+    Wheels follow(uint32_t now, float headingDeg) {
+        account(now);                                   // time in the previous place
+        const Place pl = classify();
+        if (pl != place_) {
+            place_      = pl;
+            placeSince_ = now;
+        }
+        if (pl == Place::OnEdge || pl == Place::OnLine) near_ = true;
+        else if (pl == Place::Crossed)                  near_ = false;
+
+        const bool white = (pl == Place::OffNear || pl == Place::OffFar);
+        if (now - followStart_ >= p_.runMs)                         { end(now, Result::TimeUp);  return Wheels{0, 0}; }
+        if (white && now - placeSince_ >= p_.lostMs)                { end(now, Result::Lost);    return Wheels{0, 0}; }
+        if (pl == Place::OnLine && now - placeSince_ >= p_.blackMs) { end(now, Result::OnBlack); return Wheels{0, 0}; }
+        if (p_.maxTurnDeg > 0.0f && fabsf(headingDeg - headingStart_) > p_.maxTurnDeg) {
+            end(now, Result::TurnedTooMuch);
+            return Wheels{0, 0};
+        }
+
+        // How hard to turn towards the "in" eye's side (negative = towards the other side).
+        int32_t turnIn = 0;
+        switch (pl) {
+            case Place::OffNear: turnIn =  p_.softPwm; break;
+            case Place::OnEdge:  turnIn = 0;           break;
+            case Place::OnLine:  turnIn = -p_.softPwm; break;
+            case Place::Crossed:
+            case Place::OffFar:  turnIn = -p_.hardPwm; break;
+        }
+        // Turning left = left wheel slower, right wheel faster.
+        const int32_t towardsLeft = (edge_ == Edge::LineUnderLeftEye) ? turnIn : -turnIn;
+        return Wheels{clampPwm(p_.basePwm - towardsLeft), clampPwm(p_.basePwm + towardsLeft)};
+    }
+
+    Params   p_{};
+    Phase    phase_ = Phase::Idle;
+    Result   result_ = Result::None;
+    Edge     edge_ = Edge::None;
+    Place    place_ = Place::OffNear;
+    bool     near_ = true;
+    uint8_t  sweep_ = 0;
+    int32_t  markLeft_ = 0, markRight_ = 0;
+    bool     haveRaw_ = false;
+    Eyes     eyes_{false, false};
+    Eyes     lastRaw_{false, false};
+    uint32_t followStart_ = 0, placeSince_ = 0, last_ = 0, endedAt_ = 0;
+    float    headingStart_ = 0.0f;
+    uint32_t msIn_[PLACES] = {0, 0, 0, 0, 0};
+};
+
+}  // namespace linefollow
