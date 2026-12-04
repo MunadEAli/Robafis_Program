@@ -14,7 +14,7 @@
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
 // Other: a faster  d slower  z encoders to 0  p status  v version  h help
-// Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate
+// Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
 // Line following (src/core/line_follow.h): g go = search the line, then follow its edge
 //   t run time 3/5/10/20 s   x steering strength 1/2/3   (speed = a/d)
 //
@@ -499,6 +499,9 @@ bool handle(char c, uint32_t now) {
             if (follower.active()) {        // a held key repeats: don't restart the search
                 out.print(F("# already line following (s or space stops)"));
                 desk::endReply(now);
+            } else if (biasLeft > 0) {      // the heading is frozen while calibrating
+                out.print(F("# wait: gyro still calibrating (2 s), then press g again"));
+                desk::endReply(now);
             } else {
                 startFollow(now);
             }
@@ -655,6 +658,14 @@ void setup() {
     Wire.begin();
     Wire.setWireTimeout(cfg::I2C_TIMEOUT_US, true);
     imuOk = imuInit();
+    // Gyro calibration starts by itself: line following uses the heading (start sweep, "turned too
+    // much" stop), and without the bias it drifts a few degrees every second. The board restarts
+    // when the monitor opens, a moment when nobody is touching the robot. c redoes it any time.
+    if (imuOk) {
+        biasLeft = cfg::IMU_BIAS_SAMPLES;
+        biasSum  = 0.0f;
+        out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s"));
+    }
     lastImuMs = millis();
 }
 
