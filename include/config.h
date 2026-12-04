@@ -151,6 +151,12 @@ constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;
 // sideways: the start sweep covers about 4.5 cm each side of where the robot was put down.
 // Measured with the IMU heading (4 Dec: the pulse estimate below gave only about 5 deg).
 constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
+// IMU in line following. false = not used (Munad, 4 Dec: test the line follower alone for now):
+// the start sweep is measured in wheel pulses instead, and there is no "turned too much" stop.
+constexpr bool     FOLLOW_USE_IMU      = false;
+// The sweep in wheel pulses (average of both wheels), used without the IMU. 4 Dec: 32 pulses
+// turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 15 deg = 96.
+constexpr int32_t  FOLLOW_SWEEP_PULSES = 96;
 // Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
 // soft = one step off the edge, hard = after crossing the line.
 constexpr uint8_t  FOLLOW_STEER_PRESETS = 3;

@@ -375,15 +375,16 @@ linefollow::Params followParams() {
                                                    : linefollow::Edge::None;
     p.eyesWide    = cfg::LINE_EYES_WIDER_THAN_LINE;
     p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
-    p.sweepDeg    = imuOk ? cfg::FOLLOW_SWEEP_DEG : 0.0f;    // IMU: sweep by heading
-    p.sweepPulses = static_cast<int32_t>(cfg::FOLLOW_SWEEP_DEG * cfg::SPIN_PULSES_PER_DEG + 0.5f);
+    const bool useImu = cfg::FOLLOW_USE_IMU && imuOk;
+    p.sweepDeg    = useImu ? cfg::FOLLOW_SWEEP_DEG : 0.0f;   // IMU: sweep by heading
+    p.sweepPulses = cfg::FOLLOW_SWEEP_PULSES;                // no IMU: sweep by wheel pulses
     p.basePwm     = speedPwm;
     p.softPwm     = cfg::FOLLOW_SOFT_PWM[steerIdx];
     p.hardPwm     = cfg::FOLLOW_HARD_PWM[steerIdx];
     p.runMs       = cfg::FOLLOW_RUN_MS[runIdx];
     p.lostMs      = cfg::FOLLOW_LOST_MS;
     p.blackMs     = cfg::FOLLOW_BLACK_MS;
-    p.maxTurnDeg  = imuOk ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;   // no IMU: no heading check
+    p.maxTurnDeg  = useImu ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;  // no IMU: no heading check
     return p;
 }
 
@@ -499,7 +500,7 @@ bool handle(char c, uint32_t now) {
             if (follower.active()) {        // a held key repeats: don't restart the search
                 out.print(F("# already line following (s or space stops)"));
                 desk::endReply(now);
-            } else if (biasLeft > 0) {      // the heading is frozen while calibrating
+            } else if (cfg::FOLLOW_USE_IMU && biasLeft > 0) {   // the heading is frozen while calibrating
                 out.print(F("# wait: gyro still calibrating (2 s), then press g again"));
                 desk::endReply(now);
             } else {
@@ -649,6 +650,8 @@ void setup() {
                                                : F(", either eye on the line"));
     out.println(cfg::LINE_EYES_WIDER_THAN_LINE ? F(", eyes wider than the line (zig-zag on its edge)")
                                                : F(", eyes closer than the line"));
+    out.println(cfg::FOLLOW_USE_IMU ? F("# line following uses the IMU (start sweep, turned-too-much stop)")
+                                    : F("# line following does NOT use the IMU (sweep by wheel pulses)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
@@ -661,7 +664,8 @@ void setup() {
     // Gyro calibration starts by itself: line following uses the heading (start sweep, "turned too
     // much" stop), and without the bias it drifts a few degrees every second. The board restarts
     // when the monitor opens, a moment when nobody is touching the robot. c redoes it any time.
-    if (imuOk) {
+    // Only when line following uses the IMU (cfg::FOLLOW_USE_IMU).
+    if (cfg::FOLLOW_USE_IMU && imuOk) {
         biasLeft = cfg::IMU_BIAS_SAMPLES;
         biasSum  = 0.0f;
         out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s"));
