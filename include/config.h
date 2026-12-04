@@ -104,7 +104,9 @@ constexpr bool     LINE_EYES_WIDER_THAN_LINE = true;
 constexpr uint8_t  DRIVE_LEFT_SLOT  = 2;
 constexpr uint8_t  DRIVE_RIGHT_SLOT = 1;
 constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
-// Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
+// Gripper jaws motor: slot 3 (Munad, 4 Dec 2026). That is ARM_SLOT's slot too: where the arm motor
+// goes now is still to be asked. Until then the hw_robot keys 3/e drive whatever is in slot 3.
+constexpr uint8_t  GRIP_SLOT        = 3;
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
 // 4 Dec 2026, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both wheels away from the ball.
 // Encoders count up for a positive PWM on both. At PWM 100 for 0.7 s on the mat: left (slot 2)
@@ -122,6 +124,14 @@ constexpr uint8_t  HW_PWM_MIN       = 60;
 constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
+
+// ---------- Gripper desk test (hw_gripper) ----------
+// Each key press turns the gripper motor for one short push, then it stops by itself: the jaws
+// may reach their end, and a motor pushing against it heats up. Start gentle, go up with a.
+constexpr uint8_t  GRIP_PWM_START      = 120;    // of 255; a faster, d slower (steps of HW_PWM_STEP)
+constexpr uint8_t  GRIP_PUSH_CHOICES   = 4;
+constexpr uint16_t GRIP_PUSH_MS[GRIP_PUSH_CHOICES] = {100, 200, 400, 800};   // t picks the next one
+constexpr uint8_t  GRIP_PUSH_DEFAULT   = 1;      // 200 ms
 
 // ---------- Line following, first try (hw_robot key g, src/core/line_follow.h) ----------
 // The robot rides one EDGE of the line: one eye on black, the other on white. Speed = the a/d speed.
