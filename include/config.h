@@ -124,6 +124,11 @@ constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by it
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
+// ---------- Wheels desk test (hw_wheels) ----------
+// The wheels keep turning until s or space; this is only a safety net if nobody stops them.
+constexpr uint16_t WHEELS_MAX_RUN_MS   = 10000;
+constexpr uint16_t WHEELS_REPORT_MS    = 500;    // one W line every 0.5 s while turning
+
 // ---------- Arm desk test (hw_arm) ----------
 // Each key press turns the arm motor for one short push, then it stops by itself: the rack may
 // reach its end, and a motor pushing against it heats up. Start gentle, go up with a.
