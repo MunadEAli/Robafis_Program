@@ -56,7 +56,7 @@ PC unit tests stay for the pure maths only (geometry, filters, strategy). They n
 - Motors:
   - 2× 185 rpm 9 V encoder motors for the drive and 1× 86 rpm motor for the rack-and-pinion arm, on SLOT1–3.
   - Driven with `MeEncoderOnBoard`. Encoder ISRs attach on `getIntNum()`, RISING.
-  - The gripper DC motor is on SLOT3 (Munad, 4 Dec 2026; `cfg::GRIP_SLOT`, desk test `hw_gripper`). `cfg::ARM_SLOT` is also 3: ask where the arm motor goes now.
+  - The arm motor is on SLOT3 (confirmed 4 Dec 2026; desk test `hw_arm`). The gripper DC motor is on SLOT4.
 - Sensors:
   - `MeLineFollower`: 0 = black, 1 = white.
   - Ultrasonic on the left side detects cubes; the measured width tells a cube from the opponent robot. It is on port 6 of the RJ25 shield, signal on pin 63 (A9), confirmed in desk test 4. Port 5 gave no echo on either pin; suspect the shield's 2×2 corner, so don't use port 5 until that is checked.

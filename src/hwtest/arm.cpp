@@ -1,9 +1,10 @@
-// Gripper desk test (plan step 8): the gripper jaws motor on cfg::GRIP_SLOT (slot 3, 4 Dec 2026).
+// Arm desk test (plan step 7): the rack-and-pinion arm motor on cfg::ARM_SLOT (slot 3, Munad 4 Dec 2026).
+// For now short pushes by key, to see which way the arm moves; homing and position come later.
 //
-//   Upload:  pio run -e hw_gripper -t upload      (battery pack ON: USB alone cannot turn the motor)
-//   Monitor: pio device monitor -e hw_gripper
+//   Upload:  pio run -e hw_arm -t upload      (battery pack ON: USB alone cannot turn the motor)
+//   Monitor: pio device monitor -e hw_arm
 //
-// SAFETY: each push stops by itself after the push time (cfg::GRIP_PUSH_MS). s or space stops at once.
+// SAFETY: each push stops by itself after the push time (cfg::ARM_PUSH_MS). s or space stops at once.
 //
 // Keys:
 //   g  one push in the + direction (positive PWM)
@@ -12,7 +13,7 @@
 //
 // When a push ends:
 //   P,<+ or ->,<pwm>,<ran ms>,<encoder pulses gained>,<encoder total>
-//     encoder pulses stay 0 if the gripper motor has no encoder (a plain DC motor)
+//     encoder pulses: the arm motor has an encoder, so 0 means it did not move (or no battery)
 
 #include <Arduino.h>
 #include <MeMegaPi.h>
@@ -23,22 +24,22 @@ namespace {
 
 Print& out = desk::out();
 
-MeEncoderOnBoard grip(cfg::GRIP_SLOT);
+MeEncoderOnBoard arm(cfg::ARM_SLOT);
 
-uint8_t  speedPwm   = cfg::GRIP_PWM_START;
-uint8_t  pushIdx    = cfg::GRIP_PUSH_DEFAULT;
+uint8_t  speedPwm   = cfg::ARM_PWM_START;
+uint8_t  pushIdx    = cfg::ARM_PUSH_DEFAULT;
 int16_t  pwmNow     = 0;          // what the motor gets right now (0 = stopped)
 uint32_t pushStart  = 0;
 long     pulses0    = 0;
 
 void onEncoder() {
-    if (digitalRead(grip.getPortB()) == 0) grip.pulsePosMinus();
-    else                                   grip.pulsePosPlus();
+    if (digitalRead(arm.getPortB()) == 0) arm.pulsePosMinus();
+    else                                   arm.pulsePosPlus();
 }
 
 long readPulses() {
     noInterrupts();                // a long is 4 bytes: don't read it half-updated
-    const long p = grip.getPulsePos();
+    const long p = arm.getPulsePos();
     interrupts();
     return p;
 }
@@ -53,7 +54,7 @@ void printStatus(uint32_t now) {
     out.print(F("# speed PWM "));
     out.print(speedPwm);
     out.print(F(", push "));
-    out.print(cfg::GRIP_PUSH_MS[pushIdx]);
+    out.print(cfg::ARM_PUSH_MS[pushIdx]);
     out.print(F(" ms, encoder "));
     out.print(readPulses());
     desk::endReply(now);
@@ -63,7 +64,7 @@ void endPush(uint32_t now, const __FlashStringHelper* why) {
     if (pwmNow == 0) return;
     const int16_t was = pwmNow;
     pwmNow = 0;
-    grip.setMotorPwm(0);
+    arm.setMotorPwm(0);
     const long p = readPulses();
     out.print(F("P,"));
     out.print(was > 0 ? '+' : '-');
@@ -83,11 +84,11 @@ void startPush(uint32_t now, int8_t dir) {
     pwmNow    = dir * static_cast<int16_t>(speedPwm);
     pushStart = now;
     pulses0   = readPulses();
-    grip.setMotorPwm(pwmNow);
+    arm.setMotorPwm(pwmNow);
     out.print(dir > 0 ? F("# push + at PWM ") : F("# push - at PWM "));
     out.print(speedPwm);
     out.print(F(" for "));
-    out.print(cfg::GRIP_PUSH_MS[pushIdx]);
+    out.print(cfg::ARM_PUSH_MS[pushIdx]);
     out.print(F(" ms"));
     desk::endReply(now);
 }
@@ -111,12 +112,12 @@ bool handle(char c, uint32_t now) {
             printStatus(now);
             return true;
         case 't':
-            pushIdx = (pushIdx + 1) % cfg::GRIP_PUSH_CHOICES;
+            pushIdx = (pushIdx + 1) % cfg::ARM_PUSH_CHOICES;
             printStatus(now);
             return true;
         case 'z':
             noInterrupts();
-            grip.setPulsePos(0);
+            arm.setPulsePos(0);
             interrupts();
             printStatus(now);
             return true;
@@ -124,7 +125,7 @@ bool handle(char c, uint32_t now) {
             printStatus(now);
             return true;
         case 'v':
-            out.print(F("# VER," CFG_FW_VERSION ",hw_gripper," __DATE__ " " __TIME__));
+            out.print(F("# VER," CFG_FW_VERSION ",hw_arm," __DATE__ " " __TIME__));
             desk::endReply(now);
             return true;
         case 'h':
@@ -140,12 +141,12 @@ bool handle(char c, uint32_t now) {
 
 void setup() {
     desk::begin();
-    grip.setMotorPwm(0);
-    attachInterrupt(grip.getIntNum(), onEncoder, RISING);
+    arm.setMotorPwm(0);
+    attachInterrupt(arm.getIntNum(), onEncoder, RISING);
 
     out.println();
-    out.print(F("# ColonyAFIS hw_gripper " CFG_FW_VERSION ": gripper motor on slot "));
-    out.println(cfg::GRIP_SLOT);
+    out.print(F("# ColonyAFIS hw_arm " CFG_FW_VERSION ": arm motor on slot "));
+    out.println(cfg::ARM_SLOT);
     out.println(F("# Battery pack must be ON for the motor."));
     printHelp();
     printStatus(millis());
@@ -154,5 +155,5 @@ void setup() {
 void loop() {
     const uint32_t now = millis();
     desk::poll(now, handle);
-    if (pwmNow != 0 && now - pushStart >= cfg::GRIP_PUSH_MS[pushIdx]) endPush(now, F("push time up"));
+    if (pwmNow != 0 && now - pushStart >= cfg::ARM_PUSH_MS[pushIdx]) endPush(now, F("push time up"));
 }
