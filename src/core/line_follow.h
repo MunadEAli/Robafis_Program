@@ -19,6 +19,19 @@
 // W W is either OFF_NEAR or OFF_FAR: the last reading tells them apart (the plan's "only the
 // history tells them apart"). For the other edge, swap left and right.
 //
+// EYES WIDER THAN THE LINE (Params::eyesWide; Munad's robot, 4 Dec 2026: with the line between
+// the eyes both read white). Then "in eye black" is a band as wide as the line, and W W is
+// mostly "the line is between the eyes". The in eye rides the line's inner edge (the edge
+// facing the other eye) in a small zig-zag:
+//   in  out
+//   B   W    ON_EDGE    in eye on the line       -> turn towards the in eye's side (soft)
+//   W   W    OFF_NEAR   line between the eyes    -> turn towards the out eye's side (soft)
+//   W   B    CROSSED    out eye found the line   -> turn towards the out eye's side (hard)
+//   W   W    OFF_FAR    after CROSSED            -> the same, hard
+//   B   B    ON_LINE    cannot be a 1 cm line    -> stop after blackMs
+// The ON_EDGE band lies between the zig-zag and the far side, so the robot cannot slip past
+// the line on that side without the in eye seeing black first.
+//
 // Start (SEARCH): spin slowly left one sweep, right two sweeps, left one sweep (back to the
 // middle) until exactly one eye sees black - the wanted eye, if Params::wantEdge names one (the
 // sweep then carries on over the line until that eye is the black one). That edge is then
@@ -54,6 +67,7 @@ constexpr uint8_t PLACES = 5;
 
 struct Params {
     Edge     wantEdge = Edge::None;   // the edge to ride; None = whichever the search finds first
+    bool     eyesWide = false;        // the eyes are farther apart than the line is wide
     int16_t  searchPwm;     // wheel PWM while spinning to find the line
     int32_t  sweepPulses;   // one sweep, in wheel pulses (average of both wheels)
     int16_t  basePwm;       // both wheels when on the edge
@@ -202,8 +216,8 @@ private:
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;
         switch (pl) {
-            case Place::OffNear: turnIn =  p_.softPwm; break;
-            case Place::OnEdge:  turnIn = 0;           break;
+            case Place::OffNear: turnIn = p_.eyesWide ? -p_.softPwm : p_.softPwm; break;
+            case Place::OnEdge:  turnIn = p_.eyesWide ?  p_.softPwm : 0;          break;
             case Place::OnLine:  turnIn = -p_.softPwm; break;
             case Place::Crossed:
             case Place::OffFar:  turnIn = -p_.hardPwm; break;

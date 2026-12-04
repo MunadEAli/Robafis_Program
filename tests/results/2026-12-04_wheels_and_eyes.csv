@@ -1,0 +1,18 @@
+# 4 Dec 2026, hw_robot on the assembled robot, on the printed arena mat (Munad).
+# Wheels: keys 1 (left, slot 2) and 2 (right, slot 1), PWM +100 for 700 ms. Both rolled AWAY from the ball.
+# T,ran_ms,pulses_left,pulses_right,pulses_arm   (logs/device-monitor-261204-135047.log)
+T,700,79,0,0
+T,700,94,0,0
+T,700,100,0,0
+T,700,0,131,0
+T,700,107,0,0
+T,700,0,115,0
+# Eyes after lowering the sensor: n live, line in the middle, under the left eye, then under the right eye.
+# N,t_ms,S1,S2 (0 = black, 1 = white), changes only   (logs/device-monitor-261204-143510.log)
+N,5957,1,1
+N,10006,0,1
+N,10884,1,1
+N,11979,0,1
+N,16365,1,1
+N,16808,1,0
+# Result: S1 = left eye; with the line between the eyes both read white -> eyes farther apart than the 1 cm line.

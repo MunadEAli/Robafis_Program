@@ -167,6 +167,45 @@ void test_steering_right_edge() {
     TEST_ASSERT_EQUAL_INT16(170, w.right);
 }
 
+// Munad's robot: eyes farther apart than the line, right eye rides the line. Zig-zag on its edge.
+void test_wide_eyes_right_eye_zigzag() {
+    uint32_t t = 0;
+    Params p = params();
+    p.wantEdge = Edge::LineUnderRightEye;
+    p.eyesWide = true;
+    Follower f(p);
+    f.start(t, 0, 0);
+
+    Wheels w = feed(f, t, WB);                 // right eye on the line: turn right
+    TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    TEST_ASSERT_EQUAL_INT16(70, w.right);
+
+    w = feed(f, t, WW);                        // line between the eyes: turn left
+    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
+    TEST_ASSERT_EQUAL_INT16(70, w.left);
+    TEST_ASSERT_EQUAL_INT16(130, w.right);
+
+    w = feed(f, t, BW);                        // went too far: the left eye found the line, hard left
+    TEST_ASSERT_TRUE(f.place() == Place::Crossed);
+    TEST_ASSERT_EQUAL_INT16(30, w.left);
+    TEST_ASSERT_EQUAL_INT16(170, w.right);
+
+    w = feed(f, t, WW);                        // between the eyes again, coming back: still hard left
+    TEST_ASSERT_TRUE(f.place() == Place::OffFar);
+    TEST_ASSERT_EQUAL_INT16(30, w.left);
+
+    w = feed(f, t, WB);                        // right eye back on the line
+    TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
+    TEST_ASSERT_TRUE(w.left > w.right);
+
+    for (int k = 0; k < 100; ++k) {            // 4 s of zig-zag: no stop
+        feed(f, t, WW);
+        feed(f, t, WB);
+    }
+    TEST_ASSERT_TRUE(f.active());
+}
+
 void test_single_glitch_is_ignored() {
     uint32_t t = 0;
     Follower f = followingLeftEdge(t);
@@ -274,6 +313,7 @@ int main() {
     RUN_TEST(test_search_only_accepts_the_wanted_edge);
     RUN_TEST(test_steering_left_edge);
     RUN_TEST(test_steering_right_edge);
+    RUN_TEST(test_wide_eyes_right_eye_zigzag);
     RUN_TEST(test_single_glitch_is_ignored);
     RUN_TEST(test_line_lost_stops);
     RUN_TEST(test_black_too_long_stops);

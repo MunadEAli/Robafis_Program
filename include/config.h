@@ -90,8 +90,11 @@ constexpr uint8_t  LINE_PORT        = 7;
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
 // Which eye is S1. Left/right = as seen standing behind the robot (wheel end), looking towards the
-// ball. TBD: hw_robot n test with the line under the left eye only.
+// ball. 4 Dec 2026 hw_robot n test (sensor lowered by Munad): line under the left eye -> S1 = 0.
 constexpr bool     LINE_S1_IS_LEFT  = true;
+// Same test: with the line between the eyes both read white, and sliding from one eye to the
+// other passes through white-white (0.44 s), so the eyes are farther apart than the 1 cm line.
+constexpr bool     LINE_EYES_WIDER_THAN_LINE = true;
 
 // ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
 // The front is the ball (caster) end; the drive wheels are at the rear. Left/right = as seen
@@ -138,7 +141,7 @@ constexpr uint8_t  FOLLOW_STEER_DEFAULT = 1;
 // Run lengths (t key cycles them): following stops by itself after this.
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
-constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 1;
+constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 0;      // first runs: 3 s
 // Stops that keep the robot from wandering around the arena:
 constexpr uint16_t FOLLOW_LOST_MS      = 800;    // both eyes white this long: line lost (plan: 10 cm)
 constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: not a 1 cm line (plan: 1.5 cm)

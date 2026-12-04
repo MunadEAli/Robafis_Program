@@ -27,9 +27,10 @@
 //
 // While line following, on every change and 10 times a second:
 //   L,<t ms>,<SEARCH or place>,<left eye>,<right eye>,<pwm left>,<pwm right>,<heading>
-//     place = OFF_NEAR, EDGE, ON_LINE, CROSSED, OFF_FAR; eyes B = black, W = white
+//     place = EDGE (wanted eye black), WHITE, BOTH_BLACK, CROSSED (other eye black),
+//     WHITE_AFTER_CROSS; eyes B = black, W = white
 // When it ends:
-//   R,<result>,<edge>,<follow ms>,<ms off near>,<ms edge>,<ms on line>,<ms crossed>,<ms off far>,
+//   R,<result>,<edge>,<follow ms>,<ms white>,<ms edge>,<ms both black>,<ms crossed>,<ms white after cross>,
 //     <pulses left>,<pulses right>,<turned deg since g>
 // Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
 //
@@ -176,11 +177,11 @@ void applyPwm() {
 // ---------- Line following: names and reports (names in flash, F(), to save SRAM) ----------
 const __FlashStringHelper* placeName(linefollow::Place p) {
     switch (p) {
-        case linefollow::Place::OffNear: return F("OFF_NEAR");
+        case linefollow::Place::OffNear: return F("WHITE");
         case linefollow::Place::OnEdge:  return F("EDGE");
-        case linefollow::Place::OnLine:  return F("ON_LINE");
+        case linefollow::Place::OnLine:  return F("BOTH_BLACK");
         case linefollow::Place::Crossed: return F("CROSSED");
-        case linefollow::Place::OffFar:  return F("OFF_FAR");
+        case linefollow::Place::OffFar:  return F("WHITE_AFTER_CROSS");
     }
     return F("?");
 }
@@ -265,11 +266,11 @@ void printFollowResult() {
         out.print(F("# followed "));
         out.print(ms / 1000.0f, 1);
         out.print(F(" s:"));
-        printPercent(F(" on the edge "), linefollow::Place::OnEdge, ms);
-        printPercent(F(", off on our side "), linefollow::Place::OffNear, ms);
-        printPercent(F(", on the line "), linefollow::Place::OnLine, ms);
+        printPercent(F(" edge "), linefollow::Place::OnEdge, ms);
+        printPercent(F(", white "), linefollow::Place::OffNear, ms);
+        printPercent(F(", both black "), linefollow::Place::OnLine, ms);
         printPercent(F(", crossed "), linefollow::Place::Crossed, ms);
-        printPercent(F(", past the line "), linefollow::Place::OffFar, ms);
+        printPercent(F(", white after crossing "), linefollow::Place::OffFar, ms);
         out.println();
     }
 }
@@ -372,6 +373,7 @@ linefollow::Params followParams() {
     p.wantEdge    = cfg::FOLLOW_EYE_ON_LINE == 'R' ? linefollow::Edge::LineUnderRightEye
                   : cfg::FOLLOW_EYE_ON_LINE == 'L' ? linefollow::Edge::LineUnderLeftEye
                                                    : linefollow::Edge::None;
+    p.eyesWide    = cfg::LINE_EYES_WIDER_THAN_LINE;
     p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
     p.sweepPulses = static_cast<int32_t>(cfg::FOLLOW_SWEEP_DEG * cfg::SPIN_PULSES_PER_DEG + 0.5f);
     p.basePwm     = speedPwm;
@@ -629,9 +631,11 @@ void setup() {
     out.print(cfg::LINE_S1_IS_LEFT ? F(", S1 = left eye") : F(", S1 = right eye"));
     out.print(cfg::FOLLOW_DIRECTION > 0 ? F(", line following drives ball first")
                                         : F(", line following drives wheels first"));
-    out.println(cfg::FOLLOW_EYE_ON_LINE == 'R'   ? F(", right eye on the line")
-                : cfg::FOLLOW_EYE_ON_LINE == 'L' ? F(", left eye on the line")
-                                                 : F(", either eye on the line"));
+    out.print(cfg::FOLLOW_EYE_ON_LINE == 'R'   ? F(", right eye on the line")
+              : cfg::FOLLOW_EYE_ON_LINE == 'L' ? F(", left eye on the line")
+                                               : F(", either eye on the line"));
+    out.println(cfg::LINE_EYES_WIDER_THAN_LINE ? F(", eyes wider than the line (zig-zag on its edge)")
+                                               : F(", eyes closer than the line"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
