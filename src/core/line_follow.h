@@ -21,16 +21,21 @@
 //
 // EYES WIDER THAN THE LINE (Params::eyesWide; Munad's robot, 4 Dec 2026: with the line between
 // the eyes both read white). Then "in eye black" is a band as wide as the line, and W W is
-// mostly "the line is between the eyes". The in eye rides the line's inner edge (the edge
-// facing the other eye) in a small zig-zag:
+// either "slid off the line's outer edge" or "the line is between the eyes". The in eye rides
+// the line's OUTER edge (the edge away from the other eye) in a small zig-zag:
 //   in  out
-//   B   W    ON_EDGE    in eye on the line       -> turn towards the in eye's side (soft)
-//   W   W    OFF_NEAR   line between the eyes    -> turn towards the out eye's side (soft)
-//   W   B    CROSSED    out eye found the line   -> turn towards the out eye's side (hard)
-//   W   W    OFF_FAR    after CROSSED            -> the same, hard
-//   B   B    ON_LINE    cannot be a 1 cm line    -> stop after blackMs
-// The ON_EDGE band lies between the zig-zag and the far side, so the robot cannot slip past
-// the line on that side without the in eye seeing black first.
+//   B   W    ON_EDGE    in eye on the line            -> turn towards the out eye's side (soft)
+//   W   W    OFF_NEAR   slid off the outer edge       -> turn towards the in eye's side (soft)
+//   W   B    CROSSED    out eye found the line        -> turn towards the out eye's side (hard)
+//   W   W    OFF_FAR    after CROSSED                 -> the same, hard
+//   B   B    ON_LINE    cannot be a 1 cm line         -> stop after blackMs
+// If W W was guessed wrong (the line was between the eyes), turning towards the in eye's side
+// brings the line under the out eye: CROSSED, and the robot turns back hard. Every wrong guess
+// is caught by the other eye. (The opposite zig-zag, on the inner edge, lost the line in all
+// three runs on 4 Dec: sliding off the outer edge then turned the robot away from the line.)
+//
+// The start sweep is measured with the heading (Params::sweepDeg > 0, + = left) when there is
+// an IMU, otherwise with the wheel pulses.
 //
 // Start (SEARCH): spin slowly left one sweep, right two sweeps, left one sweep (back to the
 // middle) until exactly one eye sees black - the wanted eye, if Params::wantEdge names one (the
@@ -69,6 +74,7 @@ struct Params {
     Edge     wantEdge = Edge::None;   // the edge to ride; None = whichever the search finds first
     bool     eyesWide = false;        // the eyes are farther apart than the line is wide
     int16_t  searchPwm;     // wheel PWM while spinning to find the line
+    float    sweepDeg = 0.0f;   // one sweep, in degrees of heading; 0 = use sweepPulses instead
     int32_t  sweepPulses;   // one sweep, in wheel pulses (average of both wheels)
     int16_t  basePwm;       // both wheels when on the edge
     int16_t  softPwm;       // taken from one wheel and given to the other: small correction
@@ -89,8 +95,10 @@ public:
     void setParams(const Params& p) { p_ = p; }
     const Params& params() const { return p_; }
 
-    // Begins the search. enc* = the wheels' encoder counts now (any sign convention).
-    void start(uint32_t now, int32_t encLeft, int32_t encRight) {
+    // Begins the search. enc* = the wheels' encoder counts now (any sign convention);
+    // headingDeg = the heading now (+ = left), used when Params::sweepDeg > 0.
+    void start(uint32_t now, int32_t encLeft, int32_t encRight, float headingDeg = 0.0f) {
+        markHeading_ = headingDeg;
         phase_       = Phase::Search;
         result_      = Result::None;
         edge_        = Edge::None;
@@ -169,15 +177,23 @@ private:
             return follow(now, headingDeg);
         }
         // Sweeps: left 1, right 2, left 1 (back to where it started). Then give up.
-        const int32_t moved = (abs32(encLeft - markLeft_) + abs32(encRight - markRight_)) / 2;
-        const int32_t goal  = (sweep_ == 1 ? 2 : 1) * p_.sweepPulses;
-        if (moved >= goal) {
+        const float factor = (sweep_ == 1) ? 2.0f : 1.0f;
+        bool done;
+        if (p_.sweepDeg > 0.0f) {      // heading: + = left; count only turning the right way
+            const float turned = (sweep_ == 1) ? markHeading_ - headingDeg : headingDeg - markHeading_;
+            done = turned >= factor * p_.sweepDeg;
+        } else {
+            const int32_t moved = (abs32(encLeft - markLeft_) + abs32(encRight - markRight_)) / 2;
+            done = moved >= static_cast<int32_t>(factor) * p_.sweepPulses;
+        }
+        if (done) {
             if (++sweep_ >= 3) {
                 end(now, Result::NoLine);
                 return Wheels{0, 0};
             }
-            markLeft_  = encLeft;
-            markRight_ = encRight;
+            markLeft_    = encLeft;
+            markRight_   = encRight;
+            markHeading_ = headingDeg;
         }
         const int16_t s = p_.searchPwm;
         return sweep_ == 1 ? Wheels{s, static_cast<int16_t>(-s)}     // spin right
@@ -216,8 +232,8 @@ private:
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;
         switch (pl) {
-            case Place::OffNear: turnIn = p_.eyesWide ? -p_.softPwm : p_.softPwm; break;
-            case Place::OnEdge:  turnIn = p_.eyesWide ?  p_.softPwm : 0;          break;
+            case Place::OffNear: turnIn = p_.softPwm;                    break;
+            case Place::OnEdge:  turnIn = p_.eyesWide ? -p_.softPwm : 0; break;
             case Place::OnLine:  turnIn = -p_.softPwm; break;
             case Place::Crossed:
             case Place::OffFar:  turnIn = -p_.hardPwm; break;
@@ -240,6 +256,7 @@ private:
     Eyes     lastRaw_{false, false};
     uint32_t followStart_ = 0, placeSince_ = 0, last_ = 0, endedAt_ = 0;
     float    headingStart_ = 0.0f;
+    float    markHeading_ = 0.0f;
     uint32_t msIn_[PLACES] = {0, 0, 0, 0, 0};
 };
 

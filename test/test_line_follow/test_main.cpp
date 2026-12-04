@@ -83,6 +83,28 @@ void test_search_sweeps_left_right_left_then_gives_up() {
     TEST_ASSERT_EQUAL_INT16(0, w.right);
 }
 
+// With an IMU the sweep is measured in degrees of heading (+ = left), only counting the right way.
+void test_search_sweep_by_heading() {
+    uint32_t t = 0;
+    Params p = params();
+    p.sweepDeg = 15.0f;
+    Follower f(p);
+    f.start(t, 0, 0, 100.0f);
+    Wheels w = feed(f, t, WW, 0, 0, 114.0f);
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);   // 14 deg left: keep going left
+    w = feed(f, t, WW, 999, 999, 114.5f);          // wheel pulses are ignored
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);
+    w = feed(f, t, WW, 0, 0, 115.0f);              // 15 deg: now right, two sweeps
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);
+    w = feed(f, t, WW, 0, 0, 117.0f);              // still drifting left after the switch: not counted
+    w = feed(f, t, WW, 0, 0, 86.0f);               // 29 deg right of the switch point
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);
+    w = feed(f, t, WW, 0, 0, 85.0f);               // 30 deg: back left, to the start
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);
+    feed(f, t, WW, 0, 0, 100.0f);                  // 15 deg left: back at the start, nothing found
+    TEST_ASSERT_TRUE(f.result() == Result::NoLine);
+}
+
 void test_search_finds_line_during_sweep() {
     uint32_t t = 0;
     Follower f(params());
@@ -167,7 +189,7 @@ void test_steering_right_edge() {
     TEST_ASSERT_EQUAL_INT16(170, w.right);
 }
 
-// Munad's robot: eyes farther apart than the line, right eye rides the line. Zig-zag on its edge.
+// Munad's robot: eyes farther apart than the line, right eye rides the line's outer (right) edge.
 void test_wide_eyes_right_eye_zigzag() {
     uint32_t t = 0;
     Params p = params();
@@ -176,28 +198,31 @@ void test_wide_eyes_right_eye_zigzag() {
     Follower f(p);
     f.start(t, 0, 0);
 
-    Wheels w = feed(f, t, WB);                 // right eye on the line: turn right
+    Wheels w = feed(f, t, WB);                 // right eye on the line: turn left (towards the left eye)
     TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
-    TEST_ASSERT_EQUAL_INT16(130, w.left);
-    TEST_ASSERT_EQUAL_INT16(70, w.right);
-
-    w = feed(f, t, WW);                        // line between the eyes: turn left
-    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
     TEST_ASSERT_EQUAL_INT16(70, w.left);
     TEST_ASSERT_EQUAL_INT16(130, w.right);
 
-    w = feed(f, t, BW);                        // went too far: the left eye found the line, hard left
+    // Run 1 on 4 Dec: the right eye slid off the line's outer edge. Both white must turn
+    // RIGHT, back towards the line (the old zig-zag turned left here and lost it).
+    w = feed(f, t, WW);
+    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    TEST_ASSERT_EQUAL_INT16(70, w.right);
+
+    // Wrong guess: the line was between the eyes. Turning right brings it under the LEFT eye.
+    w = feed(f, t, BW);                        // caught: hard left
     TEST_ASSERT_TRUE(f.place() == Place::Crossed);
     TEST_ASSERT_EQUAL_INT16(30, w.left);
     TEST_ASSERT_EQUAL_INT16(170, w.right);
 
-    w = feed(f, t, WW);                        // between the eyes again, coming back: still hard left
+    w = feed(f, t, WW);                        // line between the eyes, coming back: still hard left
     TEST_ASSERT_TRUE(f.place() == Place::OffFar);
     TEST_ASSERT_EQUAL_INT16(30, w.left);
 
     w = feed(f, t, WB);                        // right eye back on the line
     TEST_ASSERT_TRUE(f.place() == Place::OnEdge);
-    TEST_ASSERT_TRUE(w.left > w.right);
+    TEST_ASSERT_TRUE(w.left < w.right);
 
     for (int k = 0; k < 100; ++k) {            // 4 s of zig-zag: no stop
         feed(f, t, WW);
@@ -309,6 +334,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_starts_following_when_one_eye_sees_black);
     RUN_TEST(test_search_sweeps_left_right_left_then_gives_up);
+    RUN_TEST(test_search_sweep_by_heading);
     RUN_TEST(test_search_finds_line_during_sweep);
     RUN_TEST(test_search_only_accepts_the_wanted_edge);
     RUN_TEST(test_steering_left_edge);

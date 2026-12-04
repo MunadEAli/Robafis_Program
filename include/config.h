@@ -113,7 +113,10 @@ constexpr int8_t   DRIVE_LEFT_SIGN  = -1;
 constexpr int8_t   DRIVE_RIGHT_SIGN = -1;
 
 // ---------- Robot desk test (hw_robot) ----------
-constexpr uint8_t  HW_PWM_START     = 100;    // of 255: slow; 30 Nov: slot 2 wheel starts at 80, slot 1 not (then at 8 kHz)
+// Speed for every hw_robot motor key and for line following (a faster, d slower), of 255.
+// 30 Nov: slot 2 wheel starts at 80, slot 1 not (then at 8 kHz). 4 Dec line following at 100:
+// the inner wheel of a turn got 65 and stalled, so the robot barely turned. At 140 it gets 105.
+constexpr uint8_t  HW_PWM_START     = 140;
 constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
 constexpr uint8_t  HW_PWM_MIN       = 60;
 constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
@@ -128,9 +131,11 @@ constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball en
 // 'L' = the opposite; 'A' = whichever edge the start sweep finds first.
 constexpr char     FOLLOW_EYE_ON_LINE  = 'R';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
-constexpr uint8_t  FOLLOW_SEARCH_PWM   = 100;    // spin speed while looking for the line at the start
+// Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
+constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;
 // The line follower is 17.5 cm ahead of the axle, so 15 deg of spin moves it 17.5 x sin 15 = 4.5 cm
 // sideways: the start sweep covers about 4.5 cm each side of where the robot was put down.
+// Measured with the IMU heading (4 Dec: the pulse estimate below gave only about 5 deg).
 constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
 // Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
 // soft = one step off the edge, hard = after crossing the line.
@@ -141,7 +146,7 @@ constexpr uint8_t  FOLLOW_STEER_DEFAULT = 1;
 // Run lengths (t key cycles them): following stops by itself after this.
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
-constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 0;      // first runs: 3 s
+constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 3;      // 20 s (Munad, 4 Dec)
 // Stops that keep the robot from wandering around the arena:
 constexpr uint16_t FOLLOW_LOST_MS      = 800;    // both eyes white this long: line lost (plan: 10 cm)
 constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: not a 1 cm line (plan: 1.5 cm)

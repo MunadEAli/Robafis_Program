@@ -375,6 +375,7 @@ linefollow::Params followParams() {
                                                    : linefollow::Edge::None;
     p.eyesWide    = cfg::LINE_EYES_WIDER_THAN_LINE;
     p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
+    p.sweepDeg    = imuOk ? cfg::FOLLOW_SWEEP_DEG : 0.0f;    // IMU: sweep by heading
     p.sweepPulses = static_cast<int32_t>(cfg::FOLLOW_SWEEP_DEG * cfg::SPIN_PULSES_PER_DEG + 0.5f);
     p.basePwm     = speedPwm;
     p.softPwm     = cfg::FOLLOW_SOFT_PWM[steerIdx];
@@ -392,7 +393,7 @@ void startFollow(uint32_t now) {
     followEnc0[0]  = readPulses(0);
     followEnc0[1]  = readPulses(1);
     followHeading0 = headingDeg;
-    follower.start(now, followEnc0[0], followEnc0[1]);
+    follower.start(now, followEnc0[0], followEnc0[1], headingDeg);
     lastFollowMs      = now - cfg::FOLLOW_PERIOD_MS;   // first update at once
     lastFollowPrintMs = now;
     lastPhase         = linefollow::Phase::Search;
@@ -400,9 +401,13 @@ void startFollow(uint32_t now) {
     const linefollow::Params& p = follower.params();
     out.print(F("# line following: search +-"));
     out.print(cfg::FOLLOW_SWEEP_DEG, 0);
-    out.print(F(" deg ("));
-    out.print(p.sweepPulses);
-    out.print(F(" pulses), then follow for "));
+    if (p.sweepDeg > 0.0f) {
+        out.print(F(" deg (IMU), then follow for "));
+    } else {
+        out.print(F(" deg ("));
+        out.print(p.sweepPulses);
+        out.print(F(" pulses, no IMU), then follow for "));
+    }
     out.print(p.runMs / 1000);
     out.print(F(" s at PWM "));
     out.print(p.basePwm);
@@ -491,7 +496,12 @@ bool handle(char c, uint32_t now) {
             desk::endReply(now);
             return true;
         case 'g':
-            startFollow(now);
+            if (follower.active()) {        // a held key repeats: don't restart the search
+                out.print(F("# already line following (s or space stops)"));
+                desk::endReply(now);
+            } else {
+                startFollow(now);
+            }
             return true;
         case 't':
             runIdx = (runIdx + 1) % cfg::FOLLOW_RUN_CHOICES;
