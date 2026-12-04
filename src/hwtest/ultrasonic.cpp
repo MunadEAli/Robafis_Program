@@ -22,6 +22,9 @@
 #include "config.h"
 #include "desk_io.h"
 
+static_assert(cfg::US_PORT >= 5 && cfg::US_PORT <= 8,
+              "Set cfg::US_PORT in config.h to the port the ultrasonic is plugged into (5-8)");
+
 namespace {
 
 Print& out = desk::out();

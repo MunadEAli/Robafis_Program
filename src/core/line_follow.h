@@ -20,7 +20,9 @@
 // history tells them apart"). For the other edge, swap left and right.
 //
 // Start (SEARCH): spin slowly left one sweep, right two sweeps, left one sweep (back to the
-// middle) until exactly one eye sees black. That edge is then followed (FOLLOW) for runMs.
+// middle) until exactly one eye sees black - the wanted eye, if Params::wantEdge names one (the
+// sweep then carries on over the line until that eye is the black one). That edge is then
+// followed (FOLLOW) for runMs.
 //
 // Not wandering around the arena: the run ends with a stop if
 //   - both eyes see white for lostMs     (LINE_LOST)
@@ -44,7 +46,14 @@ struct Wheels {             // requested PWM per wheel, + = this wheel rolls the
     int16_t right;
 };
 
+enum class Phase : uint8_t { Idle, Search, Follow, Ended };
+enum class Result : uint8_t { None, TimeUp, NoLine, Lost, OnBlack, TurnedTooMuch, Stopped };
+enum class Edge : uint8_t { None, LineUnderLeftEye, LineUnderRightEye };
+enum class Place : uint8_t { OffNear, OnEdge, OnLine, Crossed, OffFar };
+constexpr uint8_t PLACES = 5;
+
 struct Params {
+    Edge     wantEdge = Edge::None;   // the edge to ride; None = whichever the search finds first
     int16_t  searchPwm;     // wheel PWM while spinning to find the line
     int32_t  sweepPulses;   // one sweep, in wheel pulses (average of both wheels)
     int16_t  basePwm;       // both wheels when on the edge
@@ -55,12 +64,6 @@ struct Params {
     uint32_t blackMs;       // both eyes black this long: stop
     float    maxTurnDeg;    // largest heading change allowed while following; 0 = not checked
 };
-
-enum class Phase : uint8_t { Idle, Search, Follow, Ended };
-enum class Result : uint8_t { None, TimeUp, NoLine, Lost, OnBlack, TurnedTooMuch, Stopped };
-enum class Edge : uint8_t { None, LineUnderLeftEye, LineUnderRightEye };
-enum class Place : uint8_t { OffNear, OnEdge, OnLine, Crossed, OffFar };
-constexpr uint8_t PLACES = 5;
 
 constexpr int16_t PWM_LIMIT = 255;
 
@@ -140,8 +143,10 @@ private:
     }
 
     Wheels search(uint32_t now, int32_t encLeft, int32_t encRight, float headingDeg) {
-        if (eyes_.leftBlack != eyes_.rightBlack) {            // exactly one eye on black: an edge
-            edge_         = eyes_.leftBlack ? Edge::LineUnderLeftEye : Edge::LineUnderRightEye;
+        const Edge seen = eyes_.leftBlack == eyes_.rightBlack ? Edge::None            // no edge
+                        : eyes_.leftBlack ? Edge::LineUnderLeftEye : Edge::LineUnderRightEye;
+        if (seen != Edge::None && (p_.wantEdge == Edge::None || p_.wantEdge == seen)) {
+            edge_         = seen;
             phase_        = Phase::Follow;
             place_        = Place::OnEdge;
             near_         = true;

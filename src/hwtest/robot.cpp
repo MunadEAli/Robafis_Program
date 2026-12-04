@@ -352,8 +352,9 @@ void report(uint32_t now) {
     out.println();
 }
 
-// One ultrasonic ping (same method as hw_ultrasonic). Returns cm, 0 = no echo.
+// One ultrasonic ping (same method as hw_ultrasonic). Returns cm, 0 = no echo or not plugged in.
 float usCm() {
+    if (cfg::US_PORT == 0) return 0.0f;   // not plugged in: never drive a pin another part may use
     pinMode(cfg::US_PIN, OUTPUT);
     digitalWrite(cfg::US_PIN, LOW);
     delayMicroseconds(2);
@@ -368,6 +369,9 @@ float usCm() {
 // ---------- Line following: start and run ----------
 linefollow::Params followParams() {
     linefollow::Params p;
+    p.wantEdge    = cfg::FOLLOW_EYE_ON_LINE == 'R' ? linefollow::Edge::LineUnderRightEye
+                  : cfg::FOLLOW_EYE_ON_LINE == 'L' ? linefollow::Edge::LineUnderLeftEye
+                                                   : linefollow::Edge::None;
     p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
     p.sweepPulses = static_cast<int32_t>(cfg::FOLLOW_SWEEP_DEG * cfg::SPIN_PULSES_PER_DEG + 0.5f);
     p.basePwm     = speedPwm;
@@ -460,9 +464,12 @@ void printStatus(uint32_t now) {
         out.print(readPulses(i));
         out.print(i + 1 < N ? ',' : ' ');
     }
-    out.print(F(", ultrasonic "));
-    out.print(usCm(), 1);
-    out.print(F(" cm, line follow run "));
+    if (cfg::US_PORT != 0) {
+        out.print(F(", ultrasonic "));
+        out.print(usCm(), 1);
+        out.print(F(" cm"));
+    }
+    out.print(F(", line follow run "));
     out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
     out.print(F(" s, steering "));
     out.print(steerIdx + 1);
@@ -530,8 +537,9 @@ bool handle(char c, uint32_t now) {
             desk::endReply(now);
             return true;
         case 'u':
-            usLive = !usLive;
-            out.print(usLive ? F("# ultrasonic live ON") : F("# ultrasonic live OFF"));
+            usLive = (cfg::US_PORT != 0) && !usLive;
+            if (cfg::US_PORT == 0) out.print(F("# ultrasonic not plugged in (US_PORT = 0 in config.h)"));
+            else out.print(usLive ? F("# ultrasonic live ON") : F("# ultrasonic live OFF"));
             desk::endReply(now);
             return true;
         case 'n':
@@ -581,11 +589,10 @@ void setup() {
     desk::begin();
     applyPwm();   // all off
 
-    // 8 kHz PWM on timers 1 and 2 (slots 1 and 3), as in Makeblock's MegaPi examples: quieter motors.
-    TCCR1A = _BV(WGM10);
-    TCCR1B = _BV(CS11) | _BV(WGM12);
-    TCCR2A = _BV(WGM21) | _BV(WGM20);
-    TCCR2B = _BV(CS21);
+    // PWM frequency: left at the Arduino default (about 490 Hz) on every slot. Makeblock's examples
+    // switch timers 1 and 2 (slots 1 and 3) to 8 kHz but not timer 4 (slot 2), so the two drive
+    // wheels got different PWM: on 30 Nov the slot 1 wheel did not start at PWM 80 while the
+    // slot 2 wheel did (220 pulses in 1.5 s). Same frequency = the same PWM means the same push.
 
     attachInterrupt(motor[0]->getIntNum(), onEncoder<0>, RISING);
     attachInterrupt(motor[1]->getIntNum(), onEncoder<1>, RISING);
@@ -599,10 +606,14 @@ void setup() {
     out.print(cfg::DRIVE_RIGHT_SLOT);
     out.print(F(", arm motor slot "));
     out.print(cfg::ARM_SLOT);
-    out.print(F("; ultrasonic port "));
-    out.print(cfg::US_PORT);
-    out.print(F(" pin "));
-    out.println(cfg::US_PIN);
+    if (cfg::US_PORT == 0) {
+        out.println(F("; ultrasonic not plugged in"));
+    } else {
+        out.print(F("; ultrasonic port "));
+        out.print(cfg::US_PORT);
+        out.print(F(" pin "));
+        out.println(cfg::US_PIN);
+    }
     out.print(F("# line follower port "));
     out.print(cfg::LINE_PORT);
     out.print(F(" (pins "));
@@ -616,8 +627,12 @@ void setup() {
     out.print(F(" right "));
     out.print(cfg::DRIVE_RIGHT_SIGN);
     out.print(cfg::LINE_S1_IS_LEFT ? F(", S1 = left eye") : F(", S1 = right eye"));
-    out.println(cfg::FOLLOW_DIRECTION > 0 ? F(", line following drives ball first")
-                                          : F(", line following drives wheels first"));
+    out.print(cfg::FOLLOW_DIRECTION > 0 ? F(", line following drives ball first")
+                                        : F(", line following drives wheels first"));
+    out.println(cfg::FOLLOW_EYE_ON_LINE == 'R'   ? F(", right eye on the line")
+                : cfg::FOLLOW_EYE_ON_LINE == 'L' ? F(", left eye on the line")
+                                                 : F(", either eye on the line"));
+    out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
 

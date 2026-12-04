@@ -34,8 +34,10 @@ constexpr uint8_t MEGAPI_PORT_PIN2[9] = {0, 0, 0, 0, 0, 17, 63, 65, 66};
 // Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); now on port 7 (pin 65), see below. Measured 10.2 cm at 10 cm
 // and 30.0 cm at 30 cm. Port 5 (the shield's serial port, via its 2x2 socket) gave no echo on either
 // pin: 15-23 us blips at 10 cm, pin 17 resting HIGH. Suspect the 2x2 corner of the shield.
-// 30 Nov 2026: on the assembled robot it is plugged into port 7 (Munad); port 6 now has the IMU.
-constexpr uint8_t  US_PORT          = 7;
+// 30 Nov 2026: on the assembled robot it was plugged into port 7 (Munad); port 6 now has the IMU.
+// 4 Dec 2026: port 7 now has the line follower; the ultrasonic's port is not known (not needed for
+// line following). 0 = not plugged in: hw_robot never pings, hw_ultrasonic refuses to build.
+constexpr uint8_t  US_PORT          = 0;      // TBD: ask Munad when the ultrasonic is needed again
 constexpr uint8_t  US_PIN           = MEGAPI_PORT_PIN2[US_PORT];
 constexpr uint16_t US_MAX_CM        = 60;    // farther echoes count as "no echo"
 constexpr uint32_t US_TIMEOUT_US    = US_MAX_CM * 58UL + 200UL;  // 3680 us: the longest a read may block
@@ -81,20 +83,23 @@ constexpr uint16_t IMU_PERIOD_MS    = 10;     // read and integrate the gyro 100
 constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s standing still
 
 // ---------- Line follower (Me Line Follower V2.2: two digital outputs, 0 = black, 1 = white) ----------
-// Port 5 is the only free port (6 IMU, 7 ultrasonic, 8 colour). Port 5 gave no ultrasonic echo on
-// 27 Nov (suspect the shield's 2x2 corner): the line follower test is also the port 5 test.
-constexpr uint8_t  LINE_PORT        = 5;      // TBD: confirm when Munad plugs it in
+// Desk test 1 Dec 2026 on port 5: works, reads a 1 cm line (both eyes black when centred).
+// 4 Dec 2026, robot complete (Munad): port 7, at the ball end, about 17.5 cm ahead of the wheel axle
+// and about 2 cm above the mat.
+constexpr uint8_t  LINE_PORT        = 7;
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
-// Which eye is S1, by the robot's own left (gripper/ultrasonic side). TBD: hw_robot n test with
-// the line under the left eye only.
+// Which eye is S1. Left/right = as seen standing behind the robot (wheel end), looking towards the
+// ball. TBD: hw_robot n test with the line under the left eye only.
 constexpr bool     LINE_S1_IS_LEFT  = true;
 
 // ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
-// Wiring by Munad, 30 Nov 2026. Left = the robot's left = the gripper and ultrasonic side.
-// The front is the ball (caster) end; the drive wheels are at the rear.
-constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
-constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
+// The front is the ball (caster) end; the drive wheels are at the rear. Left/right = as seen
+// standing behind the robot, looking towards the ball.
+// 30 Nov 2026 Munad said slot 1 = left (gripper side); 4 Dec 2026 (robot complete): left wheel in
+// slot 2, right wheel in slot 1. The hw_robot keys 1 (left) and 2 (right) confirm it.
+constexpr uint8_t  DRIVE_LEFT_SLOT  = 2;
+constexpr uint8_t  DRIVE_RIGHT_SLOT = 1;
 constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
 // Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
 // Sign that makes each wheel roll the robot FORWARD for a positive request. TBD: hw_robot test.
@@ -102,7 +107,7 @@ constexpr int8_t   DRIVE_LEFT_SIGN  = 1;
 constexpr int8_t   DRIVE_RIGHT_SIGN = 1;
 
 // ---------- Robot desk test (hw_robot) ----------
-constexpr uint8_t  HW_PWM_START     = 100;    // of 255: slow; 30 Nov: right wheel starts at 80, left not at 80
+constexpr uint8_t  HW_PWM_START     = 100;    // of 255: slow; 30 Nov: slot 2 wheel starts at 80, slot 1 not (then at 8 kHz)
 constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
 constexpr uint8_t  HW_PWM_MIN       = 60;
 constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
@@ -112,10 +117,15 @@ constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while someth
 // ---------- Line following, first try (hw_robot key g, src/core/line_follow.h) ----------
 // The robot rides one EDGE of the line: one eye on black, the other on white. Speed = the a/d speed.
 // +1: drive ball first (line follower at the ball end, ahead of the wheels). -1: wheels first.
-constexpr int8_t   FOLLOW_DIRECTION    = 1;      // TBD: where Munad mounted the line follower
+constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball end (Munad, 4 Dec)
+// Which eye rides on the black: 'R' = right eye on the line, left eye on white (Munad, 4 Dec);
+// 'L' = the opposite; 'A' = whichever edge the start sweep finds first.
+constexpr char     FOLLOW_EYE_ON_LINE  = 'R';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
 constexpr uint8_t  FOLLOW_SEARCH_PWM   = 100;    // spin speed while looking for the line at the start
-constexpr float    FOLLOW_SWEEP_DEG    = 25.0f;  // look this far left and right of the start heading
+// The line follower is 17.5 cm ahead of the axle, so 15 deg of spin moves it 17.5 x sin 15 = 4.5 cm
+// sideways: the start sweep covers about 4.5 cm each side of where the robot was put down.
+constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
 // Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
 // soft = one step off the edge, hard = after crossing the line.
 constexpr uint8_t  FOLLOW_STEER_PRESETS = 3;

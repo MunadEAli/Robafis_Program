@@ -94,6 +94,24 @@ void test_search_finds_line_during_sweep() {
     TEST_ASSERT_TRUE(f.edge() == Edge::LineUnderRightEye);
 }
 
+// Munad's setup: the right eye rides on black. The other edge is passed over, not followed.
+void test_search_only_accepts_the_wanted_edge() {
+    uint32_t t = 0;
+    Params p = params();
+    p.wantEdge = Edge::LineUnderRightEye;
+    Follower f(p);
+    f.start(t, 0, 0);
+    Wheels w = feed(f, t, BW, -5, 5);          // left eye on the line: wrong edge
+    TEST_ASSERT_TRUE(f.phase() == Phase::Search);
+    TEST_ASSERT_TRUE(w.left < 0 && w.right > 0);   // keeps spinning left, over the line
+    feed(f, t, BB, -10, 10);
+    TEST_ASSERT_TRUE(f.phase() == Phase::Search);
+    w = feed(f, t, WB, -15, 15);               // right eye on the line: the wanted edge
+    TEST_ASSERT_TRUE(f.phase() == Phase::Follow);
+    TEST_ASSERT_TRUE(f.edge() == Edge::LineUnderRightEye);
+    TEST_ASSERT_EQUAL_INT16(w.left, w.right);  // on the edge: straight
+}
+
 // Line under the left eye: the line is on the robot's left.
 void test_steering_left_edge() {
     uint32_t t = 0;
@@ -253,6 +271,7 @@ int main() {
     RUN_TEST(test_starts_following_when_one_eye_sees_black);
     RUN_TEST(test_search_sweeps_left_right_left_then_gives_up);
     RUN_TEST(test_search_finds_line_during_sweep);
+    RUN_TEST(test_search_only_accepts_the_wanted_edge);
     RUN_TEST(test_steering_left_edge);
     RUN_TEST(test_steering_right_edge);
     RUN_TEST(test_single_glitch_is_ignored);
