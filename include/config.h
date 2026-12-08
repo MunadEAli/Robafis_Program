@@ -181,6 +181,21 @@ constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: n
 constexpr float    FOLLOW_MAX_TURN_DEG = 45.0f;  // the colony line is straight: more turn = not on it (IMU)
 constexpr uint16_t FOLLOW_REPORT_MS    = 100;    // L line period while following
 
+// ---------- Wheel speed control (hw_robot key k, src/core/wheel_speed.h) ----------
+// Each wheel is driven to the speed its request asks for, measured by its encoder, so both wheels
+// turn alike whatever the motor, the weight or the battery. Off = plain PWM, as before.
+constexpr bool     SPEED_CTL_DEFAULT   = false;  // k switches it (off for the first line runs, 8 Dec)
+constexpr uint8_t  SPEED_CTL_PERIOD_MS = 20;     // measure both wheels 50 times a second
+// Request (PWM units) -> target speed. 8 Dec, f on the floor at PWM 140: left 420 pulses/s,
+// right 490, so 3.2 pulses/s per PWM on average.
+constexpr float    SPEED_PPS_PER_PWM   = 3.2f;
+constexpr float    SPEED_KP            = 0.1f;   // PWM per pulse/s of error, at once
+constexpr float    SPEED_KP_LIMIT      = 40.0f;  // largest quick correction, PWM
+constexpr float    SPEED_KI            = 1.0f;   // how fast the trim learns, per second
+constexpr float    SPEED_TRIM_LIMIT    = 0.4f;   // a wheel gets at most +-40 % power
+constexpr float    SPEED_FILTER        = 0.5f;   // smoothing of the measured speed (0..1)
+constexpr float    SPEED_SETTLE_S      = 0.15f;  // no learning while a wheel speeds up
+
 // ---------- Link supervision ----------
 constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
 constexpr uint16_t STOP_LATENCY_MAX_MS = 500;   // desk test 1: phone STOP must show up within this

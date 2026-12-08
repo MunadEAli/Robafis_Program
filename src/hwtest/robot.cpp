@@ -17,6 +17,8 @@
 // Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
 // Line following (src/core/line_follow.h): g go = search the line, then follow its edge
 //   t run time 3/5/10/20 s   x steering strength 1/2/3   (speed = a/d)
+// Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
+//   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
@@ -45,6 +47,7 @@
 #include <MeMegaPi.h>
 #include "config.h"
 #include "core/line_follow.h"
+#include "core/wheel_speed.h"
 #include "desk_io.h"
 
 namespace {
@@ -174,6 +177,72 @@ void applyPwm() {
     for (uint8_t i = 0; i < N; ++i) motor[i]->setMotorPwm(pwm[i]);
 }
 
+// ---------- Wheel speed control (k on/off, src/core/wheel_speed.h) ----------
+// Whole-robot moves (f b l r) and line following ask for each wheel in robot terms: + = forward,
+// PWM units. With the control off that goes to the motor as it is (through the wheel signs); with
+// it on, each wheel's controller turns it into the PWM that gives the asked speed.
+wheelspeed::Wheel wheelCtl[2];                  // 0 = left wheel, 1 = right wheel
+const int8_t wheelSign[2] = {cfg::DRIVE_LEFT_SIGN, cfg::DRIVE_RIGHT_SIGN};
+bool     speedCtl   = cfg::SPEED_CTL_DEFAULT;   // k switches it
+bool     ctlActive  = false;                    // the wheels go through wheelCtl right now
+int16_t  request[2] = {0, 0};
+uint32_t lastCtlMs  = 0;
+
+long fwdPulses(uint8_t i) { return readPulses(i) * wheelSign[i]; }   // + = forward
+
+void initSpeedCtl() {
+    wheelspeed::Params p;
+    p.ppsPerPwm = cfg::SPEED_PPS_PER_PWM;
+    p.refPps    = cfg::SPEED_PPS_PER_PWM * cfg::HW_PWM_START;
+    p.kp        = cfg::SPEED_KP;
+    p.kpLimit   = cfg::SPEED_KP_LIMIT;
+    p.ki        = cfg::SPEED_KI;
+    p.trimLimit = cfg::SPEED_TRIM_LIMIT;
+    p.filter    = cfg::SPEED_FILTER;
+    p.settleS   = cfg::SPEED_SETTLE_S;
+    for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].setParams(p);
+}
+
+void driveWheels(int16_t left, int16_t right, uint32_t now) {
+    request[0] = left;
+    request[1] = right;
+    if (speedCtl && !ctlActive) {
+        for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].start(fwdPulses(i), now);
+        ctlActive = true;
+        lastCtlMs = now;
+    }
+    for (uint8_t i = 0; i < 2; ++i) {
+        const int16_t fwd = ctlActive ? wheelCtl[i].output(request[i], now) : request[i];
+        pwm[i] = fwd * wheelSign[i];
+    }
+    applyPwm();
+}
+
+void updateSpeedCtl(uint32_t now) {
+    if (!ctlActive || now - lastCtlMs < cfg::SPEED_CTL_PERIOD_MS) return;
+    lastCtlMs = now;
+    for (uint8_t i = 0; i < 2; ++i) {
+        wheelCtl[i].measure(fwdPulses(i), now);
+        pwm[i] = wheelCtl[i].output(request[i], now) * wheelSign[i];
+    }
+    applyPwm();
+}
+
+void stopSpeedCtl() {
+    ctlActive  = false;
+    request[0] = request[1] = 0;
+}
+
+void printTrims() {
+    out.print(F("# wheel speed control "));
+    out.print(speedCtl ? F("ON") : F("OFF"));
+    out.print(F(", learned trim left "));
+    out.print(wheelCtl[0].trim() * 100.0f, 0);
+    out.print(F(" %, right "));
+    out.print(wheelCtl[1].trim() * 100.0f, 0);
+    out.print(F(" % (+ = needs more power than asked)"));
+}
+
 // ---------- Line following: names and reports (names in flash, F(), to save SRAM) ----------
 const __FlashStringHelper* placeName(linefollow::Place p) {
     switch (p) {
@@ -277,17 +346,19 @@ void printFollowResult() {
 
 void stopFollow(uint32_t now) {        // a key stopped it
     follower.stop(now);
+    stopSpeedCtl();
     for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
     applyPwm();
     printFollowResult();
 }
 
-void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now) {
+// drive = false: p1..p3 go to the motors as they are (single motor keys, raw direction).
+// drive = true: p1 / p2 are the left / right wheel in robot terms (+ = forward), through the wheel
+// signs and, if on, the speed control.
+void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
     if (follower.active()) stopFollow(now);
+    stopSpeedCtl();
     runHeading0 = headingDeg;
-    pwm[0] = p1;
-    pwm[1] = p2;
-    pwm[2] = p3;
     for (uint8_t i = 0; i < N; ++i) {
         runStart[i] = readPulses(i);
         lastPos[i]  = runStart[i];
@@ -296,13 +367,26 @@ void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now) {
     runStartMs   = now;
     runLimitMs   = limitMs;
     lastReportMs = now;
-    applyPwm();
-    out.print(F("# run "));
-    out.print(p1);
-    out.print(',');
-    out.print(p2);
-    out.print(',');
-    out.print(p3);
+    pwm[2] = p3;
+    if (drive) {
+        driveWheels(p1, p2, now);
+        out.print(F("# drive left "));
+        out.print(p1);
+        out.print(F(", right "));
+        out.print(p2);
+        out.print(F(" (+ = forward), speed control "));
+        out.print(speedCtl ? F("ON") : F("OFF"));
+    } else {
+        pwm[0] = p1;
+        pwm[1] = p2;
+        applyPwm();
+        out.print(F("# run "));
+        out.print(p1);
+        out.print(',');
+        out.print(p2);
+        out.print(',');
+        out.print(p3);
+    }
     out.print(F(" for "));
     out.print(limitMs);
     out.print(F(" ms"));
@@ -310,6 +394,8 @@ void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now) {
 }
 
 void stopAll(uint32_t now, const __FlashStringHelper* why) {
+    const bool wasCtl = ctlActive;
+    stopSpeedCtl();
     for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
     applyPwm();
     if (!running) return;
@@ -328,6 +414,10 @@ void stopAll(uint32_t now, const __FlashStringHelper* why) {
     }
     out.print(F("# stopped: "));
     out.println(why);
+    if (wasCtl) {
+        printTrims();
+        out.println();
+    }
 }
 
 void report(uint32_t now) {
@@ -430,16 +520,21 @@ void updateFollow(uint32_t now) {
     lastFollowMs = now;
     const linefollow::Wheels w =
         follower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
-    // The follower speaks of "forward" along the line; the signs turn that into each motor's PWM.
-    pwm[0] = w.left * cfg::FOLLOW_DIRECTION * cfg::DRIVE_LEFT_SIGN;
-    pwm[1] = w.right * cfg::FOLLOW_DIRECTION * cfg::DRIVE_RIGHT_SIGN;
+    // The follower speaks of "forward" along the line; driveWheels turns that into each motor's PWM
+    // (wheel signs, and the speed control if on).
     pwm[2] = 0;
-    applyPwm();
+    driveWheels(w.left * cfg::FOLLOW_DIRECTION, w.right * cfg::FOLLOW_DIRECTION, now);
 
     const linefollow::Phase ph = follower.phase();
     if (ph == linefollow::Phase::Ended) {
+        const bool wasCtl = ctlActive;
+        stopSpeedCtl();
         printFollowLine(now, w);
         printFollowResult();
+        if (wasCtl) {
+            printTrims();
+            out.println();
+        }
         return;
     }
     if (ph != lastPhase) {
@@ -467,6 +562,7 @@ void printHelp() {
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
     out.println(F("# g line following (search, then follow the edge), t run time, x steering strength"));
+    out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -487,13 +583,13 @@ void printStatus(uint32_t now) {
     out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
     out.print(F(" s, steering "));
     out.print(steerIdx + 1);
+    out.println();
+    printTrims();
     desk::endReply(now);
 }
 
 bool handle(char c, uint32_t now) {
-    const int16_t p  = speedPwm;
-    const int16_t pl = p * cfg::DRIVE_LEFT_SIGN;
-    const int16_t pr = p * cfg::DRIVE_RIGHT_SIGN;
+    const int16_t p = speedPwm;
     switch (c) {
         case 's':
         case ' ':
@@ -538,10 +634,19 @@ bool handle(char c, uint32_t now) {
         case 'w': start(0, -p, 0, cfg::HW_RUN_MS, now); return true;
         case '3': start(0, 0,  p, cfg::HW_NUDGE_MS, now); return true;
         case 'e': start(0, 0, -p, cfg::HW_NUDGE_MS, now); return true;
-        case 'f': start( pl,  pr, 0, cfg::HW_RUN_MS, now); return true;
-        case 'b': start(-pl, -pr, 0, cfg::HW_RUN_MS, now); return true;
-        case 'l': start(-pl,  pr, 0, cfg::HW_RUN_MS, now); return true;
-        case 'r': start( pl, -pr, 0, cfg::HW_RUN_MS, now); return true;
+        case 'f': start( p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'b': start(-p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'l': start(-p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'r': start( p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'k':
+            speedCtl = !speedCtl;
+            if (!speedCtl && ctlActive) {   // switched off while moving: plain PWM from now on
+                ctlActive = false;
+                driveWheels(request[0], request[1], now);
+            }
+            printTrims();
+            desk::endReply(now);
+            return true;
         case 'a':   // faster (letters, not [ ]: those need AltGr on a French keyboard)
         case 'd':   // slower
             if (c == 'a') speedPwm = (speedPwm > 255 - cfg::HW_PWM_STEP) ? 255 : speedPwm + cfg::HW_PWM_STEP;
@@ -555,6 +660,9 @@ bool handle(char c, uint32_t now) {
             noInterrupts();
             for (uint8_t i = 0; i < N; ++i) motor[i]->setPulsePos(0);
             interrupts();
+            if (ctlActive) {                 // the controllers count from the new zero
+                for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].start(fwdPulses(i), now);
+            }
             out.print(F("# encoders set to 0"));
             desk::endReply(now);
             return true;
@@ -610,6 +718,7 @@ bool handle(char c, uint32_t now) {
 void setup() {
     desk::begin();
     applyPwm();   // all off
+    initSpeedCtl();
 
     // PWM frequency: left at the Arduino default (about 490 Hz) on every slot. Makeblock's examples
     // switch timers 1 and 2 (slots 1 and 3) to 8 kHz but not timer 4 (slot 2), so the two drive
@@ -658,6 +767,8 @@ void setup() {
                                                : F(", eyes closer than the line"));
     out.println(cfg::FOLLOW_USE_IMU ? F("# line following uses the IMU (start sweep, turned-too-much stop)")
                                     : F("# line following does NOT use the IMU (sweep by wheel pulses)"));
+    out.println(speedCtl ? F("# wheel speed control ON (k switches it)")
+                         : F("# wheel speed control OFF (k switches it)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
@@ -683,6 +794,7 @@ void loop() {
     const uint32_t now = millis();
     desk::poll(now, handle);
     updateFollow(now);
+    updateSpeedCtl(now);
 
     if (running) {
         if (now - runStartMs >= runLimitMs) {
