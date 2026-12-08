@@ -84,8 +84,9 @@ constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s stan
 
 // ---------- Line follower (Me Line Follower V2.2: two digital outputs, 0 = black, 1 = white) ----------
 // Desk test 1 Dec 2026 on port 5: works, reads a 1 cm line (both eyes black when centred).
-// 4 Dec 2026, robot complete (Munad): port 7, at the ball end, about 17.5 cm ahead of the wheel axle
-// and about 2 cm above the mat.
+// 4 Dec 2026, robot complete (Munad): port 7, at the ball end, about 2 cm above the mat.
+// Measured 8 Dec (Munad): eyes 12 cm ahead of the point between the wheels, 1.3 cm to the right,
+// about 1 cm apart, 1.5 cm above the mat.
 constexpr uint8_t  LINE_PORT        = 7;
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
@@ -159,8 +160,8 @@ constexpr char     FOLLOW_EYE_ON_LINE  = 'A';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
 // Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
 constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;
-// The line follower is 17.5 cm ahead of the axle, so 15 deg of spin moves it 17.5 x sin 15 = 4.5 cm
-// sideways: the start sweep covers about 4.5 cm each side of where the robot was put down.
+// The line follower is 12 cm ahead of the axle, so 15 deg of spin moves it 12 x sin 15 = 3.1 cm
+// sideways: the start sweep covers about 3 cm each side of where the robot was put down.
 // Measured with the IMU heading (4 Dec: the pulse estimate below gave only about 5 deg).
 constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
 // IMU in line following. false = not used (Munad, 4 Dec: test the line follower alone for now):
@@ -187,6 +188,11 @@ constexpr int16_t  FOLLOW_BIAS_MAX_PWM   = 10;
 // (put down crooked AND drifting); with it, none.
 constexpr uint16_t FOLLOW_RESCUE_MS      = 200;
 constexpr int16_t  FOLLOW_RESCUE_PWM     = 25;
+// Second stage: still white on our side after this long -> the hard correction. The simulation
+// with the measured robot (8 Dec) still lost the line when it was put down crooked AWAY from the
+// line on the side it drifts to (2 of 320 starts up to 10 deg, 16 up to 20 deg); with this, none,
+// and just as smooth (a normal wobble never lasts 400 ms).
+constexpr uint16_t FOLLOW_RESCUE2_MS     = 400;
 // Run lengths (t key cycles them): following stops by itself after this.
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};

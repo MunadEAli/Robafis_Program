@@ -35,7 +35,7 @@
 // three runs on 4 Dec: sliding off the outer edge then turned the robot away from the line.)
 //
 // SMOOTHNESS (8 Dec 2026). The zig-zag's size is set by the soft correction: the line follower is
-// 17.5 cm ahead of the wheels, so even a small turn swings it fast across the 1 cm line. A
+// 12 cm ahead of the wheels, so even a small turn swings it fast across the 1 cm line. A
 // simulation of this robot (two point eyes, 80-150 ms motor lag, starts up to 8 deg crooked, one
 // wheel 15 % weak) gave, for the turning back and forth (rms turn rate):
 //   soft 35 / hard 70 (until 8 Dec)          15 deg/s
@@ -50,6 +50,18 @@
 // lostMs. So a RESCUE: white on our side for rescueMs (200 ms; a normal wobble lasts ~100 ms)
 // makes the correction rescuePwm (25). With it: 0 of 150 lost, still about 3x smoother than
 // 35/70 (rms turn rate 4.8 deg/s); with 150 ms motors and starts up to 12 deg: 0 lost, 7 deg/s.
+// Re-run with Munad's measured robot (8 Dec: sensor 12 cm ahead and 1.3 cm right, eyes ~1 cm
+// apart, 6 cm wheels, 13 cm wheel base, right wheel 14 % weak and its tyre 3 % small, with the
+// real wheel speed control and whole encoder pulses; 320 runs per line):
+//                                        turn     lost (starts up to 10 / 20 deg crooked)
+//   soft 35 / hard 70                    22 deg/s   0 / 0
+//   soft 20 + bias + rescue              13 deg/s   0 / 10
+//   soft 10 + bias + rescue 200->25       7 deg/s   2 / 16  (crooked AWAY from the line on the
+//                                                            side the robot drifts to)
+//   the same + rescue2Ms 400 -> hard      7 deg/s   0 / 0   <- chosen
+//   the same, wheel speed control off     9 deg/s   0 / 10, front swing 3x bigger
+// Sensor 1.3 cm to the side: no difference. Left or right eye: no difference. Sensor 9 cm ahead:
+// 8 deg/s, 14 or 17.5 cm: 6.5 deg/s. Speed 100-140: no difference in smoothness.
 //
 // The start sweep is measured with the heading (Params::sweepDeg > 0, + = left) when there is
 // an IMU, otherwise with the wheel pulses.
@@ -109,6 +121,8 @@ struct Params {
     // rescuePwm - the robot is drifting away, not just wobbling. 0 = no rescue.
     uint32_t rescueMs    = 0;
     int16_t  rescuePwm   = 0;
+    // Second stage: still off the edge after rescue2Ms, the correction becomes hardPwm. 0 = none.
+    uint32_t rescue2Ms   = 0;
 };
 
 constexpr int16_t PWM_LIMIT = 255;
@@ -268,8 +282,11 @@ private:
             if (bias_ < -p_.biasMaxPwm) bias_ = -p_.biasMaxPwm;
         }
         lastSteer_ = now;
-        const bool rescue = p_.rescueMs > 0 && pl == Place::OffNear && now - placeSince_ >= p_.rescueMs;
-        const int32_t soft = (rescue && p_.rescuePwm > p_.softPwm) ? p_.rescuePwm : p_.softPwm;
+        // Rescue: white on our side for a long time = drifting away, not wobbling. Never weaker.
+        const uint32_t offFor = (pl == Place::OffNear) ? now - placeSince_ : 0;
+        int32_t soft = p_.softPwm;
+        if (p_.rescueMs > 0 && offFor >= p_.rescueMs && p_.rescuePwm > soft) soft = p_.rescuePwm;
+        if (p_.rescue2Ms > 0 && offFor >= p_.rescue2Ms && p_.hardPwm > soft) soft = p_.hardPwm;
 
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;

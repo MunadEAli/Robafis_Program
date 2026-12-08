@@ -482,6 +482,7 @@ linefollow::Params followParams() {
     p.biasMaxPwm  = cfg::FOLLOW_BIAS_MAX_PWM;
     p.rescueMs    = cfg::FOLLOW_RESCUE_MS;
     p.rescuePwm   = cfg::FOLLOW_RESCUE_PWM;
+    p.rescue2Ms   = cfg::FOLLOW_RESCUE2_MS;
     return p;
 }
 
@@ -521,7 +522,11 @@ void startFollow(uint32_t now) {
     out.print(p.rescuePwm);
     out.print(F(" after "));
     out.print(p.rescueMs);
-    out.print(F(" ms off)"));
+    out.print(F(" ms off, "));
+    out.print(p.hardPwm);
+    out.print(F(" after "));
+    out.print(p.rescue2Ms);
+    out.print(F(" ms)"));
     if (!imuOk) out.print(F(", no IMU: no heading check"));
     out.print(F(". s or space stops"));
     desk::endReply(now);

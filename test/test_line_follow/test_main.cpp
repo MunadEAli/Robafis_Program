@@ -414,6 +414,46 @@ void test_rescue_after_a_long_time_off_the_edge() {
     TEST_ASSERT_EQUAL_INT16(130, w.left);
 }
 
+// Second stage: still off after 400 ms -> the hard correction (70).
+void test_second_rescue_stage_turns_hard() {
+    uint32_t t = 0;
+    Params p = params();
+    p.wantEdge  = Edge::LineUnderRightEye;
+    p.eyesWide  = true;
+    p.rescueMs  = 200;
+    p.rescuePwm = 45;
+    p.rescue2Ms = 400;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    Wheels w{0, 0};
+    for (int i = 0; i < 35; ++i) w = feed(f, t, WW);   // 0.35 s off: first stage
+    TEST_ASSERT_EQUAL_INT16(145, w.left);
+    for (int i = 0; i < 10; ++i) w = feed(f, t, WW);   // 0.45 s off: hard
+    TEST_ASSERT_EQUAL_INT16(170, w.left);
+    TEST_ASSERT_EQUAL_INT16(30, w.right);
+    w = feed(f, t, WB);                                // back on the edge: soft again
+    TEST_ASSERT_EQUAL_INT16(70, w.left);
+    TEST_ASSERT_EQUAL_INT16(130, w.right);
+}
+
+// The second stage works without the first.
+void test_second_rescue_stage_alone() {
+    uint32_t t = 0;
+    Params p = params();
+    p.wantEdge  = Edge::LineUnderRightEye;
+    p.eyesWide  = true;
+    p.rescue2Ms = 400;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    Wheels w{0, 0};
+    for (int i = 0; i < 35; ++i) w = feed(f, t, WW);
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    for (int i = 0; i < 10; ++i) w = feed(f, t, WW);
+    TEST_ASSERT_EQUAL_INT16(170, w.left);
+}
+
 void test_rescue_never_weakens_a_strong_setting() {
     uint32_t t = 0;
     Params p = params();                               // soft 30
@@ -433,6 +473,8 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_rescue_after_a_long_time_off_the_edge);
     RUN_TEST(test_rescue_never_weakens_a_strong_setting);
+    RUN_TEST(test_second_rescue_stage_turns_hard);
+    RUN_TEST(test_second_rescue_stage_alone);
     RUN_TEST(test_bias_grows_while_off_the_edge);
     RUN_TEST(test_bias_is_limited);
     RUN_TEST(test_bias_stays_small_when_the_zigzag_is_even);
