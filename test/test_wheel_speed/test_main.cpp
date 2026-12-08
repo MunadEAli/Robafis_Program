@@ -76,7 +76,7 @@ void test_strong_wheel_is_slowed_down() {
 }
 
 void test_two_different_wheels_end_up_at_the_same_speed() {
-    Motor left(420.0f / 140.0f), right(490.0f / 140.0f);   // 8 Dec, f on the floor
+    Motor left(490.0f / 140.0f), right(420.0f / 140.0f);   // 8 Dec, f on the floor
     Wheel wl = startedWheel(left), wr = startedWheel(right);
     const float vl = run(wl, left,  [](float) { return int16_t(140); }, 3.0f, 1.0f);
     const float vr = run(wr, right, [](float) { return int16_t(140); }, 3.0f, 1.0f);

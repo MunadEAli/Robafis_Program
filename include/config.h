@@ -102,19 +102,23 @@ constexpr bool     LINE_EYES_WIDER_THAN_LINE = true;
 // ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
 // The front is the ball (caster) end; the drive wheels are at the rear. Left/right = as seen
 // standing behind the robot, looking towards the ball.
-// 30 Nov 2026 Munad said slot 1 = left (gripper side); 4 Dec 2026 (robot complete): left wheel in
-// slot 2, right wheel in slot 1. The hw_robot keys 1 (left) and 2 (right) confirm it.
-constexpr uint8_t  DRIVE_LEFT_SLOT  = 2;
-constexpr uint8_t  DRIVE_RIGHT_SLOT = 1;
+// 4 Dec 2026 (robot complete): left wheel in slot 2, right in slot 1. 8 Dec, after the second
+// motor change, hw_robot key 1 (slot 2) turned the RIGHT wheel and key 2 (slot 1) the LEFT one
+// (Munad, logs/device-monitor-261208-144818.log): the cables were swapped, so now
+// left = slot 1, right = slot 2. Keys 1 (left) and 2 (right) check it.
+constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
+constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
 constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
 // Arm motor in slot 3 confirmed again by Munad, 4 Dec 2026 (desk test hw_arm).
 // Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
 // 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
 // wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
-// PWM 140 for 0.7 s, one wheel at a time: left (slot 2) 441-458 pulses, right (slot 1) 443-445
-// (logs/device-monitor-261208-133721.log); later left 386-403, right 443-457 (...-134946.log).
-// The first pair that morning gave left 227-259, right 367-377: the left was being held back.
+// PWM 140 for 0.7 s, one wheel at a time: slot 2 441-458 pulses, slot 1 443-445
+// (logs/device-monitor-261208-133721.log); later slot 2 386-403, slot 1 443-457 (...-134946.log);
+// 14:48: slot 2 (right wheel) 321-329, slot 1 (left wheel) 386-390 (...-144818.log).
+// f on the floor, both wheels (13:57): slot 2 420 pulses/s, slot 1 490.
+// The signs hold whichever wheel is in which slot: both motors roll backwards for +PWM.
 constexpr int8_t   DRIVE_LEFT_SIGN  = -1;
 constexpr int8_t   DRIVE_RIGHT_SIGN = -1;
 
@@ -186,8 +190,8 @@ constexpr uint16_t FOLLOW_REPORT_MS    = 100;    // L line period while followin
 // turn alike whatever the motor, the weight or the battery. Off = plain PWM, as before.
 constexpr bool     SPEED_CTL_DEFAULT   = false;  // k switches it (off for the first line runs, 8 Dec)
 constexpr uint8_t  SPEED_CTL_PERIOD_MS = 20;     // measure both wheels 50 times a second
-// Request (PWM units) -> target speed. 8 Dec, f on the floor at PWM 140: left 420 pulses/s,
-// right 490, so 3.2 pulses/s per PWM on average.
+// Request (PWM units) -> target speed. 8 Dec, f on the floor at PWM 140: 420 and 490 pulses/s,
+// so 3.2 pulses/s per PWM on average.
 constexpr float    SPEED_PPS_PER_PWM   = 3.2f;
 constexpr float    SPEED_KP            = 0.1f;   // PWM per pulse/s of error, at once
 constexpr float    SPEED_KP_LIMIT      = 40.0f;  // largest quick correction, PWM

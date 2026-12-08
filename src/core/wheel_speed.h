@@ -3,8 +3,8 @@
 // the motor, the weight on it or the battery. Pure logic, no Arduino: tested on the PC in
 // test/test_wheel_speed.
 //
-// Why: 8 Dec 2026, both new motors on the floor at PWM 140 (hw_robot f): left 420 pulses/s,
-// right 490. The same PWM does not give the same speed, so the robot curves left.
+// Why: 8 Dec 2026, both new motors on the floor at PWM 140 (hw_robot f): right wheel 420 pulses/s,
+// left 490. The same PWM does not give the same speed, so the robot curves to the right.
 //
 // The request stays in "PWM units" (-255..255, + = forward), so the line follower and the drive
 // keys do not change; ppsPerPwm turns it into a target speed in encoder pulses per second.
