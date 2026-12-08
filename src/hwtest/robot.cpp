@@ -16,7 +16,7 @@
 // Other: a faster  d slower  z encoders to 0  p status  v version  h help
 // Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
 // Line following (src/core/line_follow.h): g go = search the line, then follow its edge
-//   t run time 3/5/10/20 s   x steering strength 1/2/3   (speed = a/d)
+//   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong   (speed = a/d)
 // Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
 //   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
 //
@@ -341,6 +341,9 @@ void printFollowResult() {
         printPercent(F(", crossed "), linefollow::Place::Crossed, ms);
         printPercent(F(", white after crossing "), linefollow::Place::OffFar, ms);
         out.println();
+        out.print(F("# learned bias at the end: "));
+        out.print(follower.bias(), 1);
+        out.println(F(" PWM towards the eye on the line"));
     }
 }
 
@@ -475,6 +478,8 @@ linefollow::Params followParams() {
     p.lostMs      = cfg::FOLLOW_LOST_MS;
     p.blackMs     = cfg::FOLLOW_BLACK_MS;
     p.maxTurnDeg  = useImu ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;  // no IMU: no heading check
+    p.biasPwmPerS = cfg::FOLLOW_BIAS_PWM_PER_S;
+    p.biasMaxPwm  = cfg::FOLLOW_BIAS_MAX_PWM;
     return p;
 }
 
@@ -508,6 +513,8 @@ void startFollow(uint32_t now) {
     out.print(p.softPwm);
     out.print(F(", hard "));
     out.print(p.hardPwm);
+    out.print(F(", learned bias up to "));
+    out.print(p.biasMaxPwm);
     out.print(F(")"));
     if (!imuOk) out.print(F(", no IMU: no heading check"));
     out.print(F(". s or space stops"));
@@ -561,7 +568,7 @@ void printHelp() {
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
-    out.println(F("# g line following (search, then follow the edge), t run time, x steering strength"));
+    out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
     out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }

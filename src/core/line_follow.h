@@ -34,6 +34,19 @@
 // is caught by the other eye. (The opposite zig-zag, on the inner edge, lost the line in all
 // three runs on 4 Dec: sliding off the outer edge then turned the robot away from the line.)
 //
+// SMOOTHNESS (8 Dec 2026). The zig-zag's size is set by the soft correction: the line follower is
+// 17.5 cm ahead of the wheels, so even a small turn swings it fast across the 1 cm line. A
+// simulation of this robot (two point eyes, 80-150 ms motor lag, starts up to 8 deg crooked, one
+// wheel 15 % weak) gave, for the turning back and forth (rms turn rate):
+//   soft 35 / hard 70 (until 8 Dec)          15 deg/s
+//   soft 10 / hard 50                         8 deg/s, 40 crossings (too weak for the weak wheel)
+//   soft 10 / hard 50 + learned bias          4 deg/s, 2 crossings      <- chosen
+// A correction that starts small and grows with time was tried too: worse (it comes late, so
+// the swings get bigger). The learned bias (biasPwmPerS, at most biasMaxPwm) grows while the
+// robot spends more time off the edge than on it, so it takes over a steady drift (a weaker
+// wheel, a robot not square to the line) and the small soft correction only has to handle the
+// wobble.
+//
 // The start sweep is measured with the heading (Params::sweepDeg > 0, + = left) when there is
 // an IMU, otherwise with the wheel pulses.
 //
@@ -83,6 +96,11 @@ struct Params {
     uint32_t lostMs;        // both eyes white this long: stop
     uint32_t blackMs;       // both eyes black this long: stop
     float    maxTurnDeg;    // largest heading change allowed while following; 0 = not checked
+    // Learned bias towards the "in" eye's side, added to the soft correction (on the edge and just
+    // off it): +biasPwmPerS per second off the edge, -biasPwmPerS per second on or past the line,
+    // at most +-biasMaxPwm. 0 = no bias. Starts at 0 on every run.
+    float    biasPwmPerS = 0.0f;
+    int16_t  biasMaxPwm  = 0;
 };
 
 constexpr int16_t PWM_LIMIT = 255;
@@ -94,6 +112,9 @@ public:
 
     void setParams(const Params& p) { p_ = p; }
     const Params& params() const { return p_; }
+
+    // Learned bias now (PWM towards the "in" eye's side), for reports.
+    float bias() const { return bias_; }
 
     // Begins the search. enc* = the wheels' encoder counts now (any sign convention);
     // headingDeg = the heading now (+ = left), used when Params::sweepDeg > 0.
@@ -108,7 +129,8 @@ public:
         markLeft_    = encLeft;
         markRight_   = encRight;
         haveRaw_     = false;
-        followStart_ = placeSince_ = last_ = endedAt_ = now;
+        bias_        = 0.0f;
+        followStart_ = placeSince_ = last_ = endedAt_ = lastSteer_ = now;
         for (uint8_t i = 0; i < PLACES; ++i) msIn_[i] = 0;
     }
 
@@ -172,7 +194,7 @@ private:
             phase_        = Phase::Follow;
             place_        = Place::OnEdge;
             near_         = true;
-            followStart_  = placeSince_ = last_ = now;
+            followStart_  = placeSince_ = last_ = lastSteer_ = now;
             headingStart_ = headingDeg;
             return follow(now, headingDeg);
         }
@@ -229,14 +251,28 @@ private:
             return Wheels{0, 0};
         }
 
+        // Learned bias: follows the imbalance between "too far out" (white near the edge) and
+        // "too far in" (edge, on the line, crossed).
+        if (p_.biasPwmPerS > 0.0f) {
+            const float dt = static_cast<float>(now - lastSteer_) / 1000.0f;
+            bias_ += (pl == Place::OffNear ? 1.0f : -1.0f) * p_.biasPwmPerS * dt;
+            if (bias_ >  p_.biasMaxPwm) bias_ =  p_.biasMaxPwm;
+            if (bias_ < -p_.biasMaxPwm) bias_ = -p_.biasMaxPwm;
+        }
+        lastSteer_ = now;
+        const int32_t soft = p_.softPwm;
+
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;
         switch (pl) {
-            case Place::OffNear: turnIn = p_.softPwm;                    break;
-            case Place::OnEdge:  turnIn = p_.eyesWide ? -p_.softPwm : 0; break;
-            case Place::OnLine:  turnIn = -p_.softPwm; break;
+            case Place::OffNear: turnIn = soft;                    break;
+            case Place::OnEdge:  turnIn = p_.eyesWide ? -soft : 0; break;
+            case Place::OnLine:  turnIn = -soft;                   break;
             case Place::Crossed:
-            case Place::OffFar:  turnIn = -p_.hardPwm; break;
+            case Place::OffFar:  turnIn = -p_.hardPwm;             break;
+        }
+        if (pl == Place::OffNear || pl == Place::OnEdge) {
+            turnIn += static_cast<int32_t>(bias_ >= 0.0f ? bias_ + 0.5f : bias_ - 0.5f);
         }
         // Turning left = left wheel slower, right wheel faster.
         const int32_t towardsLeft = (edge_ == Edge::LineUnderLeftEye) ? turnIn : -turnIn;
@@ -257,6 +293,8 @@ private:
     uint32_t followStart_ = 0, placeSince_ = 0, last_ = 0, endedAt_ = 0;
     float    headingStart_ = 0.0f;
     float    markHeading_ = 0.0f;
+    float    bias_ = 0.0f;              // learned steady correction towards the "in" eye, PWM
+    uint32_t lastSteer_ = 0;
     uint32_t msIn_[PLACES] = {0, 0, 0, 0, 0};
 };
 

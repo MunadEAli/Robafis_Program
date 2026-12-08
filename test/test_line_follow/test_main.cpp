@@ -330,8 +330,70 @@ void test_pwm_is_clamped() {
     TEST_ASSERT_EQUAL_INT16(120, w.right);
 }
 
+// Learned bias (8 Dec): right eye on the line, eyes wider than the line, soft 30, base 100.
+static Follower biasFollower(uint32_t& t, float perS, int16_t maxPwm) {
+    Params p = params();
+    p.wantEdge    = Edge::LineUnderRightEye;
+    p.eyesWide    = true;
+    p.biasPwmPerS = perS;
+    p.biasMaxPwm  = maxPwm;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    return f;
+}
+
+void test_bias_grows_while_off_the_edge() {
+    uint32_t t = 0;
+    Follower f = biasFollower(t, 10.0f, 10);
+    Wheels w{0, 0};
+    for (int i = 0; i < 50; ++i) w = feed(f, t, WW);   // 0.5 s off the edge: bias about +5
+    TEST_ASSERT_TRUE(f.place() == Place::OffNear);
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, 5.0f, f.bias());
+    TEST_ASSERT_INT_WITHIN(1, 135, w.left);             // turn right: soft 30 + bias 5
+    TEST_ASSERT_INT_WITHIN(1, 65, w.right);
+
+    for (int i = 0; i < 100; ++i) w = feed(f, t, WB);  // 1 s on the edge: bias about -5
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, -5.0f, f.bias());
+    TEST_ASSERT_INT_WITHIN(1, 65, w.left);              // turn left: soft 30 + 5
+    TEST_ASSERT_INT_WITHIN(1, 135, w.right);
+}
+
+void test_bias_is_limited() {
+    uint32_t t = 0;
+    Follower f = biasFollower(t, 50.0f, 10);
+    Wheels w{0, 0};
+    for (int i = 0; i < 40; ++i) w = feed(f, t, WW);   // would be +20 after 0.4 s
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, f.bias());
+    TEST_ASSERT_EQUAL_INT16(140, w.left);
+    TEST_ASSERT_EQUAL_INT16(60, w.right);
+}
+
+void test_bias_stays_small_when_the_zigzag_is_even() {
+    uint32_t t = 0;
+    Follower f = biasFollower(t, 10.0f, 10);
+    for (int k = 0; k < 10; ++k) {                     // 0.1 s on, 0.1 s off, for 2 s
+        for (int i = 0; i < 10; ++i) feed(f, t, WB);
+        for (int i = 0; i < 10; ++i) feed(f, t, WW);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 0.0f, f.bias());
+}
+
+void test_bias_starts_at_zero_on_every_run() {
+    uint32_t t = 0;
+    Follower f = biasFollower(t, 50.0f, 10);
+    for (int i = 0; i < 40; ++i) feed(f, t, WW);
+    TEST_ASSERT_TRUE(f.bias() > 9.0f);
+    f.start(t, 0, 0);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, f.bias());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_bias_grows_while_off_the_edge);
+    RUN_TEST(test_bias_is_limited);
+    RUN_TEST(test_bias_stays_small_when_the_zigzag_is_even);
+    RUN_TEST(test_bias_starts_at_zero_on_every_run);
     RUN_TEST(test_starts_following_when_one_eye_sees_black);
     RUN_TEST(test_search_sweeps_left_right_left_then_gives_up);
     RUN_TEST(test_search_sweep_by_heading);

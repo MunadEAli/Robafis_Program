@@ -170,11 +170,18 @@ constexpr bool     FOLLOW_USE_IMU      = false;
 // turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 15 deg = 96.
 constexpr int32_t  FOLLOW_SWEEP_PULSES = 96;
 // Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
-// soft = one step off the edge, hard = after crossing the line.
+// soft = on the edge or just off it, hard = after crossing the line.
+// 8 Dec: soft 35 (then the default) zig-zagged visibly. A simulation of this robot (see
+// src/core/line_follow.h) gave soft 10 + learned bias about 3-4x less turning back and forth.
+//   1 smooth (soft 10, hard 50)   2 medium (soft 20, hard 50)   3 the 4-8 Dec setting (35, 70)
 constexpr uint8_t  FOLLOW_STEER_PRESETS = 3;
-constexpr uint8_t  FOLLOW_SOFT_PWM[FOLLOW_STEER_PRESETS] = {20, 35, 50};
-constexpr uint8_t  FOLLOW_HARD_PWM[FOLLOW_STEER_PRESETS] = {50, 70, 100};
-constexpr uint8_t  FOLLOW_STEER_DEFAULT = 1;
+constexpr uint8_t  FOLLOW_SOFT_PWM[FOLLOW_STEER_PRESETS] = {10, 20, 35};
+constexpr uint8_t  FOLLOW_HARD_PWM[FOLLOW_STEER_PRESETS] = {50, 50, 70};
+constexpr uint8_t  FOLLOW_STEER_DEFAULT = 0;    // smooth
+// Learned bias (src/core/line_follow.h): grows this many PWM per second while the robot is more
+// off the edge than on it, so a steady drift is taken over and the zig-zag stays small.
+constexpr float    FOLLOW_BIAS_PWM_PER_S = 10.0f;
+constexpr int16_t  FOLLOW_BIAS_MAX_PWM   = 10;
 // Run lengths (t key cycles them): following stops by itself after this.
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
@@ -188,7 +195,7 @@ constexpr uint16_t FOLLOW_REPORT_MS    = 100;    // L line period while followin
 // ---------- Wheel speed control (hw_robot key k, src/core/wheel_speed.h) ----------
 // Each wheel is driven to the speed its request asks for, measured by its encoder, so both wheels
 // turn alike whatever the motor, the weight or the battery. Off = plain PWM, as before.
-constexpr bool     SPEED_CTL_DEFAULT   = false;  // k switches it (off for the first line runs, 8 Dec)
+constexpr bool     SPEED_CTL_DEFAULT   = true;   // k switches it. 8 Dec runs: smoother with it on
 constexpr uint8_t  SPEED_CTL_PERIOD_MS = 20;     // measure both wheels 50 times a second
 // Request (PWM units) -> target speed. 8 Dec, f on the floor at PWM 140: 420 and 490 pulses/s,
 // so 3.2 pulses/s per PWM on average.
