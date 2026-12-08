@@ -110,13 +110,13 @@ constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, unde
 // Arm motor in slot 3 confirmed again by Munad, 4 Dec 2026 (desk test hw_arm).
 // Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
-// 8 Dec 2026, motors changed, hw_robot keys 1 and 2 (Munad): a positive PWM rolls the left wheel
-// (slot 2) AWAY from the ball and the right wheel (slot 1) TOWARDS the ball. Encoders count up
-// for a positive PWM on both, so the right encoder now counts up going forward, the left down.
-// At PWM 140 for 0.7 s, one wheel at a time on the floor: left 227-259 pulses, right 367-377
-// (logs/device-monitor-261208-123356.log). (4 Dec, old motors: both rolled away from the ball.)
+// 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
+// wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
+// PWM 140 for 0.7 s, one wheel at a time: left (slot 2) 441-458 pulses, right (slot 1) 443-445
+// (logs/device-monitor-261208-133721.log); later left 386-403, right 443-457 (...-134946.log).
+// The first pair that morning gave left 227-259, right 367-377: the left was being held back.
 constexpr int8_t   DRIVE_LEFT_SIGN  = -1;
-constexpr int8_t   DRIVE_RIGHT_SIGN = 1;
+constexpr int8_t   DRIVE_RIGHT_SIGN = -1;
 
 // ---------- Robot desk test (hw_robot) ----------
 // Speed for every hw_robot motor key and for line following (a faster, d slower), of 255.
