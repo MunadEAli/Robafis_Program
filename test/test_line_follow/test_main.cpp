@@ -388,8 +388,51 @@ void test_bias_starts_at_zero_on_every_run() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, f.bias());
 }
 
+// Rescue (8 Dec): white on our side for 200 ms or more -> the correction becomes 45 (soft 30).
+void test_rescue_after_a_long_time_off_the_edge() {
+    uint32_t t = 0;
+    Params p = params();
+    p.wantEdge  = Edge::LineUnderRightEye;
+    p.eyesWide  = true;
+    p.rescueMs  = 200;
+    p.rescuePwm = 45;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    Wheels w{0, 0};
+    for (int i = 0; i < 15; ++i) w = feed(f, t, WW);   // 0.15 s off: still soft
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+    TEST_ASSERT_EQUAL_INT16(70, w.right);
+    for (int i = 0; i < 10; ++i) w = feed(f, t, WW);   // 0.25 s off: rescue
+    TEST_ASSERT_EQUAL_INT16(145, w.left);
+    TEST_ASSERT_EQUAL_INT16(55, w.right);
+
+    for (int i = 0; i < 50; ++i) w = feed(f, t, WB);   // a long time ON the edge: no rescue there
+    TEST_ASSERT_EQUAL_INT16(70, w.left);
+    TEST_ASSERT_EQUAL_INT16(130, w.right);
+    w = feed(f, t, WW);                                // back off the edge: soft again at first
+    TEST_ASSERT_EQUAL_INT16(130, w.left);
+}
+
+void test_rescue_never_weakens_a_strong_setting() {
+    uint32_t t = 0;
+    Params p = params();                               // soft 30
+    p.wantEdge  = Edge::LineUnderRightEye;
+    p.eyesWide  = true;
+    p.rescueMs  = 200;
+    p.rescuePwm = 25;
+    Follower f(p);
+    f.start(t, 0, 0);
+    feed(f, t, WB);
+    Wheels w{0, 0};
+    for (int i = 0; i < 30; ++i) w = feed(f, t, WW);
+    TEST_ASSERT_EQUAL_INT16(130, w.left);              // still 30, not 25
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_rescue_after_a_long_time_off_the_edge);
+    RUN_TEST(test_rescue_never_weakens_a_strong_setting);
     RUN_TEST(test_bias_grows_while_off_the_edge);
     RUN_TEST(test_bias_is_limited);
     RUN_TEST(test_bias_stays_small_when_the_zigzag_is_even);

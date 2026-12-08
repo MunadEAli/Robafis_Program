@@ -182,6 +182,11 @@ constexpr uint8_t  FOLLOW_STEER_DEFAULT = 0;    // smooth
 // off the edge than on it, so a steady drift is taken over and the zig-zag stays small.
 constexpr float    FOLLOW_BIAS_PWM_PER_S = 10.0f;
 constexpr int16_t  FOLLOW_BIAS_MAX_PWM   = 10;
+// Rescue: white on our side this long (a normal wobble lasts ~100 ms) -> correction at least
+// FOLLOW_RESCUE_PWM. Without it the smooth setting lost the line in 12 of 150 simulated starts
+// (put down crooked AND drifting); with it, none.
+constexpr uint16_t FOLLOW_RESCUE_MS      = 200;
+constexpr int16_t  FOLLOW_RESCUE_PWM     = 25;
 // Run lengths (t key cycles them): following stops by itself after this.
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};

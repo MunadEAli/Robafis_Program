@@ -45,7 +45,11 @@
 // the swings get bigger). The learned bias (biasPwmPerS, at most biasMaxPwm) grows while the
 // robot spends more time off the edge than on it, so it takes over a steady drift (a weaker
 // wheel, a robot not square to the line) and the small soft correction only has to handle the
-// wobble.
+// wobble. But soft 10 + bias lost the line in 12 of 150 simulated starts (put down 4-8 deg
+// crooked AND drifting 10 %): the bias starts at 0 and 10 PWM is too weak to come back within
+// lostMs. So a RESCUE: white on our side for rescueMs (200 ms; a normal wobble lasts ~100 ms)
+// makes the correction rescuePwm (25). With it: 0 of 150 lost, still about 3x smoother than
+// 35/70 (rms turn rate 4.8 deg/s); with 150 ms motors and starts up to 12 deg: 0 lost, 7 deg/s.
 //
 // The start sweep is measured with the heading (Params::sweepDeg > 0, + = left) when there is
 // an IMU, otherwise with the wheel pulses.
@@ -101,6 +105,10 @@ struct Params {
     // at most +-biasMaxPwm. 0 = no bias. Starts at 0 on every run.
     float    biasPwmPerS = 0.0f;
     int16_t  biasMaxPwm  = 0;
+    // Rescue: off the edge (white, our side) for rescueMs or longer, the soft correction becomes
+    // rescuePwm - the robot is drifting away, not just wobbling. 0 = no rescue.
+    uint32_t rescueMs    = 0;
+    int16_t  rescuePwm   = 0;
 };
 
 constexpr int16_t PWM_LIMIT = 255;
@@ -260,7 +268,8 @@ private:
             if (bias_ < -p_.biasMaxPwm) bias_ = -p_.biasMaxPwm;
         }
         lastSteer_ = now;
-        const int32_t soft = p_.softPwm;
+        const bool rescue = p_.rescueMs > 0 && pl == Place::OffNear && now - placeSince_ >= p_.rescueMs;
+        const int32_t soft = (rescue && p_.rescuePwm > p_.softPwm) ? p_.rescuePwm : p_.softPwm;
 
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;
