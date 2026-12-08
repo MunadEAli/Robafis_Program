@@ -7,10 +7,10 @@
 // SAFETY: every motor command stops by itself (wheels after cfg::HW_RUN_MS, slot 3 after
 // cfg::HW_NUDGE_MS for the arm). s or the space bar stops everything at once. Works from the phone too.
 //
-// Single motors, raw direction (to find out which way is which):
-//   1 / q   slot 1 (left wheel)   +PWM / -PWM
-//   2 / w   slot 2 (right wheel)  +PWM / -PWM
-//   3 / e   slot 3 (arm, rack)    +PWM / -PWM   (short nudge)
+// Single motors, raw direction (to find out which way is which; the sign settings are NOT used):
+//   1 / q   cfg::DRIVE_LEFT_SLOT  (the left wheel, if config.h is right)   +PWM / -PWM
+//   2 / w   cfg::DRIVE_RIGHT_SLOT (the right wheel, if config.h is right)  +PWM / -PWM
+//   3 / e   cfg::ARM_SLOT (arm, rack)                                      +PWM / -PWM   (short nudge)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
 // Other: a faster  d slower  z encoders to 0  p status  v version  h help
@@ -456,7 +456,13 @@ void updateFollow(uint32_t now) {
 }
 
 void printHelp() {
-    out.println(F("# 1/q left wheel +/-, 2/w right wheel +/-, 3/e arm +/- (raw direction)"));
+    out.print(F("# 1/q slot "));
+    out.print(cfg::DRIVE_LEFT_SLOT);
+    out.print(F(" (left wheel?) +/-, 2/w slot "));
+    out.print(cfg::DRIVE_RIGHT_SLOT);
+    out.print(F(" (right wheel?) +/-, 3/e slot "));
+    out.print(cfg::ARM_SLOT);
+    out.println(F(" arm +/- (raw direction, signs not used)"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
