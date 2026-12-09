@@ -75,6 +75,31 @@ constexpr float    SCAN_CUBE_GROW_PER_CM = 0.10f;  // cube limit +0.10 cm per cm
 constexpr float    SCAN_ROBOT_MIN_CM     = 18.0f;  // from this: ROBOT (16 cm ruler: 23); between: OBSTACLE
 constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube (cubes up to ~20 cm away)
 
+// ---------- Gripper line-up after a CUBE (src/core/align.h; hw_robot key j) ----------
+// The robot drives (encoders) until the middle of the gripper jaws is level with the cube's middle:
+//     target = cube middle (scan) + GRIP_BEHIND_US_CM
+// Munad, 9 Dec 2026: the jaws' middle is ~8 cm behind the ultrasonic's middle (the point between its
+// two eyes). robot_design.h says 7 (ULTRASONIC_X_CM - ARM_X_CM): this is the measured value.
+// Tune it with a ruler after a line-up: jaws' middle d cm AHEAD of the cube's middle (farther along
+// the driving direction) -> make it d smaller; d cm short of it -> make it d bigger.
+constexpr float    GRIP_BEHIND_US_CM  = 8.0f;
+constexpr bool     ALIGN_DEFAULT      = true;   // j switches it (off: stop where the scan decided, as before)
+constexpr uint8_t  ALIGN_PERIOD_MS    = 10;     // check the position 100 times a second
+constexpr float    ALIGN_TOLERANCE_CM = 0.5f;   // close enough (a cube is 3 cm, the jaws are wider)
+constexpr int16_t  ALIGN_PWM          = 90;     // a move: this PWM request, both wheels (+ forward / - back)...
+constexpr int16_t  ALIGN_SLOW_PWM     = 60;     // ...this one for its last ALIGN_SLOW_ZONE_CM
+constexpr float    ALIGN_SLOW_ZONE_CM = 2.0f;
+constexpr float    ALIGN_COAST_CM     = 0.3f;   // first guess of the roll-on after a cut (then learned)
+constexpr float    ALIGN_MIN_MOVE_CM  = 0.1f;
+constexpr int16_t  ALIGN_BOOST_PWM    = 20;     // robot not moving for ALIGN_STALL_MS: +20 PWM...
+constexpr int16_t  ALIGN_MAX_PWM      = 170;    // ...up to this
+constexpr uint16_t ALIGN_STALL_MS     = 400;
+constexpr float    ALIGN_STILL_CM     = 0.05f;  // less than 1 encoder pulse in ALIGN_STILL_MS: stopped
+constexpr uint16_t ALIGN_STILL_MS     = 150;
+constexpr uint8_t  ALIGN_MAX_MOVES    = 5;      // then give up (and say so)
+constexpr uint16_t ALIGN_TIMEOUT_MS   = 6000;
+constexpr float    ALIGN_MAX_CM       = 12.0f;  // a target farther than this is a mistake: don't move
+
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.

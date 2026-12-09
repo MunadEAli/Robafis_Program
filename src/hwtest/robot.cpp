@@ -23,6 +23,10 @@
 //   cfg::SCAN_PERIOD_MS; the width an object shows while the robot drives past, and its distance,
 //   tell a cube from the other robot. A CUBE stops the robot; anything else is reported and
 //   following goes on (FAR = too far for the arm, never a cube).
+// Gripper line-up (src/core/align.h): j on/off. After a CUBE the robot drives (encoders, plain PWM)
+//   until the middle of the jaws, cfg::GRIP_BEHIND_US_CM behind the ultrasonic, is level with the
+//   cube's middle: it waits until it has stopped rolling, then moves slowly back or forward, cutting
+//   the power a little early (the roll-on, learned), until it is within cfg::ALIGN_TOLERANCE_CM.
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
@@ -44,6 +48,8 @@
 //   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT/FAR>,<width seen cm>,<core width cm>,<distance cm>,
 //     <x first cm>,<x last cm>,<readings>,<1 = faint start>
 //   core width = without the readings more than cfg::SCAN_CORE_BAND_CM beyond the distance
+// While lining the gripper up, on every change and 10 times a second:
+//   A,<t ms>,<SETTLE/MOVE/DONE/FAILED>,<x cm>,<target x cm>,<to go cm, + = forward>,<PWM request>
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
 //   whenever a sensor changes, and every 0.5 s anyway.
@@ -55,6 +61,7 @@
 #include <Wire.h>
 #include <MeMegaPi.h>
 #include "config.h"
+#include "core/align.h"
 #include "core/line_follow.h"
 #include "core/scan.h"
 #include "core/wheel_speed.h"
@@ -360,6 +367,7 @@ void printFollowResult(const __FlashStringHelper* why = nullptr) {
 }
 
 void endScan();
+void endAlign(uint32_t now, const __FlashStringHelper* why = nullptr);
 
 void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a key or a cube
     follower.stop(now);
@@ -375,6 +383,7 @@ void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a
 // signs and, if on, the speed control.
 void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
     if (follower.active()) stopFollow(now);
+    endAlign(now, F("a motor key"));
     stopSpeedCtl();
     runHeading0 = headingDeg;
     for (uint8_t i = 0; i < N; ++i) {
@@ -617,6 +626,153 @@ bool updateScan(uint32_t now) {
     return false;
 }
 
+// ---------- Gripper line-up after a CUBE (j on/off, src/core/align.h) ----------
+// The scan knows where the cube's middle is (x, the same cm as the U lines). The robot then drives
+// until the middle of the gripper jaws, cfg::GRIP_BEHIND_US_CM behind the ultrasonic, is level with
+// it. Plain PWM, the same on both wheels, NOT the wheel speed control: its trims are learned for line
+// following, and these short slow moves would teach it wrong ones.
+align::Aligner aligner;
+bool         alignOn          = cfg::ALIGN_DEFAULT;   // j switches it
+bool         aligning         = false;
+uint32_t     alignStartMs     = 0;
+uint32_t     lastAlignMs      = 0;
+uint32_t     lastAlignPrintMs = 0;
+align::State lastAlignState   = align::State::Idle;
+
+align::Params alignParams() {
+    align::Params p;
+    p.toleranceCm = cfg::ALIGN_TOLERANCE_CM;
+    p.movePwm     = cfg::ALIGN_PWM;
+    p.slowPwm     = cfg::ALIGN_SLOW_PWM;
+    p.slowZoneCm  = cfg::ALIGN_SLOW_ZONE_CM;
+    p.coastCm     = cfg::ALIGN_COAST_CM;
+    p.minMoveCm   = cfg::ALIGN_MIN_MOVE_CM;
+    p.boostPwm    = cfg::ALIGN_BOOST_PWM;
+    p.maxPwm      = cfg::ALIGN_MAX_PWM;
+    p.stallMs     = cfg::ALIGN_STALL_MS;
+    p.stillCm     = cfg::ALIGN_STILL_CM;
+    p.stillMs     = cfg::ALIGN_STILL_MS;
+    p.maxMoves    = cfg::ALIGN_MAX_MOVES;
+    p.timeoutMs   = cfg::ALIGN_TIMEOUT_MS;
+    p.maxCm       = cfg::ALIGN_MAX_CM;
+    return p;
+}
+
+const __FlashStringHelper* alignStateName(align::State s) {
+    switch (s) {
+        case align::State::Idle:   return F("IDLE");
+        case align::State::Settle: return F("SETTLE");
+        case align::State::Move:   return F("MOVE");
+        case align::State::Done:   return F("DONE");
+        case align::State::Failed: return F("FAILED");
+    }
+    return F("?");
+}
+
+float alignX() { return travelledCm() - scanX0; }   // same x as the scan's U lines
+
+void driveBoth(int16_t req) {   // + = forward, plain PWM through the wheel signs
+    for (uint8_t i = 0; i < 2; ++i) pwm[i] = req * wheelSign[i];
+    pwm[2] = 0;
+    applyPwm();
+}
+
+void printAlignLine(uint32_t now, float x, int16_t req) {
+    out.print(F("A,"));
+    out.print(now);
+    out.print(',');
+    out.print(alignStateName(aligner.state()));
+    out.print(',');
+    out.print(x, 2);
+    out.print(',');
+    out.print(aligner.target(), 2);
+    out.print(',');
+    out.print(aligner.target() - x, 2);
+    out.print(',');
+    out.println(req);
+}
+
+void endAlign(uint32_t now, const __FlashStringHelper* why) {
+    if (!aligning) return;
+    aligning = false;
+    driveBoth(0);
+    const float x = alignX();
+    printAlignLine(now, x, 0);
+    const float toGo = aligner.target() - x;
+    out.print(F("# gripper line-up "));
+    if (why) {
+        out.print(F("stopped: "));
+        out.print(why);
+    } else if (aligner.state() == align::State::Done) {
+        out.print(F("DONE: jaws "));
+        out.print(toGo < 0.0f ? -toGo : toGo, 1);
+        out.print(toGo < 0.0f ? F(" cm AHEAD of") : F(" cm short of"));
+        out.print(F(" the cube's middle (encoders)"));
+    } else {
+        out.print(F("FAILED: "));
+        switch (aligner.why()) {
+            case align::Why::TooFar:       out.print(F("target too far away, did not move")); break;
+            case align::Why::TooManyMoves: out.print(F("still not there after the last move")); break;
+            case align::Why::Timeout:      out.print(F("time up (robot stuck, or PWM too low?)")); break;
+            default:                       out.print(F("?")); break;
+        }
+        out.print(F(", "));
+        out.print(toGo, 1);
+        out.print(F(" cm to go"));
+    }
+    out.print(F(" ("));
+    out.print(aligner.moves());
+    out.print(F(" moves in "));
+    out.print(now - alignStartMs);
+    out.print(F(" ms, learned roll-on "));
+    out.print(aligner.coast(), 2);
+    out.print(F(" cm, last PWM "));
+    out.print(aligner.pwm());
+    out.println(')');
+    out.println(F("# measure with a ruler: jaws' middle vs the cube's middle (cfg::GRIP_BEHIND_US_CM)"));
+}
+
+void startAlign(uint32_t now, float cubeX) {
+    stopSpeedCtl();
+    aligner.setParams(alignParams());
+    const float x = alignX();
+    aligner.start(cubeX + cfg::GRIP_BEHIND_US_CM, x, now);
+    aligning         = true;
+    alignStartMs     = now;
+    lastAlignMs      = now;
+    lastAlignPrintMs = now;
+    lastAlignState   = aligner.state();
+    out.print(F("# gripper line-up: cube middle at x = "));
+    out.print(cubeX, 1);
+    out.print(F(" cm, jaws "));
+    out.print(cfg::GRIP_BEHIND_US_CM, 1);
+    out.print(F(" cm behind the ultrasonic -> drive to x = "));
+    out.print(aligner.target(), 1);
+    out.print(F(" cm (now "));
+    out.print(x, 1);
+    out.println(F(" cm, still rolling). s or space stops"));
+    out.println(F("# A,t,state,x cm,target cm,to go cm (+ = forward),PWM request (+ = forward)"));
+    printAlignLine(now, x, 0);
+    if (!aligner.active()) endAlign(now);   // refused (target too far)
+}
+
+void updateAlign(uint32_t now) {
+    if (!aligning || now - lastAlignMs < cfg::ALIGN_PERIOD_MS) return;
+    lastAlignMs = now;
+    const float x = alignX();
+    const int16_t req = aligner.update(x, now);
+    driveBoth(req);
+    if (!aligner.active()) {
+        endAlign(now);
+        return;
+    }
+    if (aligner.state() != lastAlignState || now - lastAlignPrintMs >= cfg::FOLLOW_REPORT_MS) {
+        lastAlignState   = aligner.state();
+        lastAlignPrintMs = now;
+        printAlignLine(now, x, req);
+    }
+}
+
 // ---------- Line following: start and run ----------
 linefollow::Params followParams() {
     linefollow::Params p;
@@ -741,7 +897,10 @@ void updateFollow(uint32_t now) {
         if (ph == linefollow::Phase::Follow) beginScan(now);
     }
     if (updateScan(now)) {
-        stopFollow(now, F("CUBE found, stopped next to it (g follows on)"));
+        const float cubeX = scanner.object().centre();
+        stopFollow(now, alignOn ? F("CUBE found: lining the gripper up with it (g follows on)")
+                                : F("CUBE found, stopped next to it (g follows on)"));
+        if (alignOn) startAlign(now, cubeX);
         return;
     }
     if (ph != lastPhase || follower.place() != lastPlace || now - lastFollowPrintMs >= cfg::FOLLOW_REPORT_MS) {
@@ -766,6 +925,7 @@ void printHelp() {
     out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
     out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
     out.println(F("# o cube scan on/off while line following (ultrasonic: stops at a cube)"));
+    out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -797,6 +957,7 @@ bool handle(char c, uint32_t now) {
         case 's':
         case ' ':
             if (follower.active()) stopFollow(now);
+            endAlign(now, F("STOP command"));
             stopAll(now, F("STOP command"));
             out.print(F("# all motors off"));
             desk::endReply(now);
@@ -809,6 +970,7 @@ bool handle(char c, uint32_t now) {
                 out.print(F("# wait: gyro still calibrating (2 s), then press g again"));
                 desk::endReply(now);
             } else {
+                endAlign(now, F("line following starts"));
                 startFollow(now);
             }
             return true;
@@ -860,6 +1022,7 @@ bool handle(char c, uint32_t now) {
             desk::endReply(now);
             return true;
         case 'z':
+            endAlign(now, F("encoders set to 0"));   // its position is counted from the encoders
             noInterrupts();
             for (uint8_t i = 0; i < N; ++i) motor[i]->setPulsePos(0);
             interrupts();
@@ -879,6 +1042,14 @@ bool handle(char c, uint32_t now) {
             scanOn = (cfg::US_PORT != 0) && !scanOn;
             if (cfg::US_PORT == 0) out.print(F("# ultrasonic not plugged in (US_PORT = 0 in config.h)"));
             else out.print(scanOn ? F("# cube scan ON (next g)") : F("# cube scan OFF (next g)"));
+            desk::endReply(now);
+            return true;
+        case 'j':
+            alignOn = !alignOn;
+            out.print(alignOn ? F("# gripper line-up after a cube ON (jaws ")
+                              : F("# gripper line-up after a cube OFF (stops where the scan decides) ("));
+            out.print(cfg::GRIP_BEHIND_US_CM, 1);
+            out.print(F(" cm behind the ultrasonic)"));
             desk::endReply(now);
             return true;
         case 'n':
@@ -980,6 +1151,10 @@ void setup() {
                          : F("# wheel speed control OFF (k switches it)"));
     out.println(scanOn ? F("# cube scan while line following ON (o switches it)")
                        : F("# cube scan OFF (ultrasonic not plugged in)"));
+    out.print(alignOn ? F("# gripper line-up after a cube ON (j switches it), jaws ")
+                      : F("# gripper line-up after a cube OFF (j switches it), jaws "));
+    out.print(cfg::GRIP_BEHIND_US_CM, 1);
+    out.println(F(" cm behind the ultrasonic"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
@@ -1005,6 +1180,7 @@ void loop() {
     const uint32_t now = millis();
     desk::poll(now, handle);
     updateFollow(now);
+    updateAlign(now);
     updateSpeedCtl(now);
 
     if (running) {
