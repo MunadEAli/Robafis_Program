@@ -41,8 +41,9 @@
 // Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
 // While line following with the cube scan on: U,<t ms>,<cm>,<x cm travelled since following began>
 //   and when an object has passed:
-//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT/FAR>,<width seen cm>,<distance cm>,<x first cm>,<x last cm>,
-//     <readings>
+//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT/FAR>,<width seen cm>,<core width cm>,<distance cm>,
+//     <x first cm>,<x last cm>,<readings>,<1 = faint start>
+//   core width = without the readings more than cfg::SCAN_CORE_BAND_CM beyond the distance
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
 //   whenever a sensor changes, and every 0.5 s anyway.
@@ -490,6 +491,10 @@ scan::Params scanParams() {
     p.maxCm         = cfg::SCAN_MAX_CM;
     p.startReadings = cfg::SCAN_START_READINGS;
     p.startGaps     = cfg::SCAN_START_GAPS;
+    p.weakHits      = cfg::SCAN_WEAK_HITS;
+    p.weakWindow    = cfg::SCAN_WEAK_WINDOW;
+    p.weakSpreadCm  = cfg::SCAN_WEAK_SPREAD_CM;
+    p.coreBandCm    = cfg::SCAN_CORE_BAND_CM;
     p.endMisses     = cfg::SCAN_END_MISSES;
     p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
     p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
@@ -529,24 +534,30 @@ void printObject(uint32_t now, const scan::Object& o) {
     out.print(',');
     out.print(o.width, 1);
     out.print(',');
+    out.print(o.core, 1);
+    out.print(',');
     out.print(o.dist, 1);
     out.print(',');
     out.print(o.xFirst, 1);
     out.print(',');
     out.print(o.xLast, 1);
     out.print(',');
-    out.println(o.readings);
+    out.print(o.readings);
+    out.print(',');
+    out.println(o.faint ? 1 : 0);
     out.print(F("# "));
     out.print(kindName(o.kind));
-    out.print(F(": seen "));
+    out.print(o.faint ? F(" (faint echoes): seen ") : F(": seen "));
     out.print(o.width, 1);
     out.print(F(" cm wide ("));
     out.print(o.readings);
-    out.print(F(" readings) at "));
+    out.print(F(" readings), core "));
+    out.print(o.core, 1);
+    out.print(F(" cm, at "));
     out.print(o.dist, 1);
-    out.print(F(" cm (a cube there looks at most "));
+    out.print(F(" cm (a cube's core there: at most "));
     out.print(scan::cubeMaxAt(scanner.params(), o.dist), 1);
-    out.print(F(" cm wide)"));
+    out.print(F(" cm)"));
 }
 
 // Following has ended: an object still in view is reported as it was.
@@ -574,7 +585,7 @@ bool updateScan(uint32_t now) {
     const bool wasSeeing = scanner.seeing();
     if (!scanner.update(x, cm)) {
         if (!wasSeeing && scanner.seeing()) {
-            out.print(F("# something at "));
+            out.print(scanner.object().faint ? F("# faint echoes at ") : F("# something at "));
             out.print(scanner.closest(), 1);
             out.println(F(" cm: measuring its width while driving past"));
         }
@@ -694,7 +705,7 @@ void startFollow(uint32_t now) {
     out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
     if (scanOn) {
         out.println(F("# U,t,cm,x_cm = ultrasonic while following   "
-                      "O,t,kind,width seen,distance,x first,x last,readings = an object"));
+                      "O,t,kind,width seen,core width,distance,x first,x last,readings,faint = an object"));
     }
 }
 

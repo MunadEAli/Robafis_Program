@@ -26,5 +26,12 @@ run_t_ms,x_first_cm,x_last_cm,readings,width_seen_cm,dist_cm,first_rule,new_rule
 79205,74.4,84.9,11,10.5,18.7,,CUBE (stopped),cube deep in the deposit
 129963,64.1,74.5,11,10.4,18.8,,CUBE (stopped),cube deep in the deposit
 149808,21.7,31.4,6,9.6,19.2,,CUBE (stopped),cube deep in the deposit
-181512,32.3,46.0,14,13.8,8.1,,OBSTACLE,box
+181512,32.3,46.0,14,13.8,8.1,,OBSTACLE,a cube at 8 cm with something at 21 cm behind it (readings 21.4 21.1 20.9 21.1 10.7 9.5 8.1 8.4 8.1 8.7 9.4 10.4 21.0 21.9): missed
 183279,72.9,83.3,11,10.4,18.9,,CUBE (stopped),cube deep in the deposit
+# Third session (far edge of the deposit, tilted cubes), same firmware. Munad: "mostly detects but sometimes
+#   misses, more often at the far edge; a tilted cube at the edge (no straight side facing the sensor) almost
+#   always". Rows: O-line time; new_rule = the core-width rule (commit after 6085ddb), replayed on these readings.
+# Runs started at 1585911, 1646014 and 2441790 ms (142636 log): NOT ONE echo, not even beyond 25 cm (tilted cubes?).
+2379716,33.7,46.7,12,13.0,20.0,,OBSTACLE (core 11.9 vs 11.8),flat 20-21 cm like the box (closest call)
+2479051,27.4,36.1,4,8.7,21.8,,CUBE (faint start),scattered echoes 23.4 . . 22.9 . . . 21.8 21.3: tilted cube? missed (NOISE)
+77696,61.0,73.7,12,12.7,18.3,,CUBE (core 10.6),cube at the far edge: edge readings 22.5 21.8 21.3 made it 12.7 wide: missed (log 150813)

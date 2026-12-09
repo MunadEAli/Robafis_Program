@@ -10,34 +10,38 @@
 //   echoes are the room, the other side of the field, or nothing; closer than minCm is not trusted.
 // - An object STARTS after startReadings readings that count, with at most startGaps misses in a row
 //   between them (a cube's echo can come back only every other reading; one stray echo is still not
-//   an object). It ENDS after endMisses readings in a row that don't count.
+//   an object), or as a FAINT object: weakHits readings within weakWindow readings, all within
+//   weakSpreadCm of each other (a tilted cube far away answers only now and then). It ENDS after
+//   endMisses readings in a row that don't count.
 // - Width seen = x of its last reading - x of its first.
 // - Distance = the SECOND-closest reading: edge readings come out up to 5 cm too long (so not the
 //   mean), and a single short outlier at an edge (desk test: 7.3 cm for a cube at 14 cm) is skipped.
+// - CORE width = from the first to the last reading within coreBandCm of that distance. It leaves
+//   out the long readings at the edges and anything farther behind the object.
 //
 // The beam is a cone, so everything looks wider than it is: about 5-7 cm wider at 8-14 cm.
-//   Desk test 4 (sensor still):   a 3 cm cube looked 6-9 cm wide at 8-14 cm, a 16 cm ruler 23 cm.
-//   9 Dec, robot driving:         a cube at 11.5-12 cm looked 8.5 cm wide; two objects at 8-12 cm
-//                                 looked 13.8 cm wide (not cubes); two at 19-20 cm looked 10.8 and
-//                                 13.9 cm wide, and one of them was a box much bigger than a cube.
-// A small cube looks wider the farther away it is (the beam widens), but a flat box face looked
-// about as wide at 20 cm as at 8-12 cm. The first version subtracted the whole beam widening
-// (2 x distance x 0.25 = 10 cm at 20 cm) and so took the box at 20 cm for a cube.
-// Cubes can be anywhere in the deposit, up to ~20 cm from the sensor (Munad, 9 Dec). So the widest
-// a cube may look grows with its distance, but more gently, through the 9 Dec points:
-//     cubeMax(d) = cubeMaxCm + cubeGrowPerCm x (d - cubeRefCm)     11.0 cm at 12 cm, 12.5 at 20 cm
-// (cube 8.5 at 12 cm and, taken as a cube, 10.8 at 18.8 cm: inside; box 13.8 at 8-12 cm and 13.9
-// at 19.7 cm: outside). Kinds, checked in this order:
+//   Desk test 4 (sensor still):  a 3 cm cube looked 6-9 cm wide at 8-14 cm, a 16 cm ruler 23 cm.
+//   9 Dec, robot driving (tests/results/2026-12-09_cube_scan.csv): cubes looked 8.5 cm wide at 12 cm
+//   and 9.5-12.7 cm at 18-20 cm; the box 13.8 cm at 8-12 cm and 14 cm at 20 cm.
+// A cube far away looks wider mostly because of its edge readings: a cube at 18.3 cm read
+// 22.5, 20.6, 19.9 ... 18.2 ... 20.6, 21.8, 21.3 cm and looked 12.7 cm wide (too wide: missed).
+// Without the readings more than 3 cm beyond 18.3 it is 10.6 cm. A box's flat face reads the same
+// distance all along, so its core width stays its full width (14 cm at 20 cm). So the cube test
+// uses the core width:
+//     cubeMax(d) = cubeMaxCm + cubeGrowPerCm x (d - cubeRefCm)     11.0 cm at 12 cm, 11.8 at 20 cm
+// Kinds, checked in this order:
 //
 //        width < noiseMaxCm         NOISE     a stray echo or two, not an object: ignore
 //        width >= robotMinCm        ROBOT     the other robot (or anything that big), at any distance
 //        dist > cubeMaxDistCm       FAR       farther than any cube in a deposit: never a cube
-//        width <= cubeMax(dist)     CUBE
+//        core <= cubeMax(dist)      CUBE
 //        in between                 OBSTACLE  not a cube: don't grab
 //
 // Not handled: two cubes closer together than the beam is wide merge into one wide echo (OBSTACLE
 // or ROBOT), a moving robot's width is meaningless, and only the corner of a robot in the beam can
-// look like a cube (the colour sensor will then find no cube colour). Fine for the auto-test.
+// look like a cube (the colour sensor will then find no cube colour). A cube turned ~45 degrees far
+// away can send NO echo at all (its faces reflect the sound sideways, like a mirror): no program can
+// find it, that needs a second sensor looking at another angle.
 
 #include <stdint.h>
 
@@ -50,16 +54,20 @@ struct Params {
     float   maxCm         = 25.0f;   // farther readings are not this object
     uint8_t startReadings = 2;       // readings that count: an object starts...
     uint8_t startGaps     = 1;       // ...with at most this many misses in a row between them
+    uint8_t weakHits      = 3;       // or a FAINT object: this many readings that count...
+    uint8_t weakWindow    = 8;       // ...within this many readings...
+    float   weakSpreadCm  = 3.0f;    // ...all within this many cm of each other (0 hits = off)
     uint8_t endMisses     = 3;       // readings in a row that don't count: it ends
+    float   coreBandCm    = 3.0f;    // core width: readings up to this much beyond the distance
     float   noiseMaxCm    = 4.0f;    // width seen below this: NOISE
-    float   cubeMaxCm     = 11.0f;   // width seen up to this at cubeRefCm: CUBE
+    float   cubeMaxCm     = 11.0f;   // core width up to this at cubeRefCm: CUBE
     float   cubeRefCm     = 12.0f;   // distance where cubeMaxCm applies
-    float   cubeGrowPerCm = 0.19f;   // the cube limit grows this much per cm farther (shrinks nearer)
+    float   cubeGrowPerCm = 0.10f;   // the cube limit grows this much per cm farther (shrinks nearer)
     float   robotMinCm    = 18.0f;   // width seen from this: ROBOT
     float   cubeMaxDistCm = 22.0f;   // farther than this: FAR, never a cube
 };
 
-// The widest a cube may look at distance d (cm).
+// The widest a cube's core may look at distance d (cm).
 inline float cubeMaxAt(const Params& p, float d) {
     return p.cubeMaxCm + p.cubeGrowPerCm * (d - p.cubeRefCm);
 }
@@ -68,14 +76,23 @@ struct Object {
     float   xFirst;      // x of the first reading on it, cm travelled
     float   xLast;       // x of the last reading on it
     float   width;       // width seen = xLast - xFirst
+    float   coreFirst;   // x of the first reading within coreBandCm of dist
+    float   coreLast;    // x of the last one
+    float   core;        // core width = coreLast - coreFirst
     float   dist;        // cm from the sensor (second-closest reading)
     uint8_t readings;    // readings that counted
+    bool    faint;       // started as a FAINT object (few, scattered echoes)
     Kind    kind;
-    float centre() const { return 0.5f * (xFirst + xLast); }
+    float centre() const { return 0.5f * (coreFirst + coreLast); }   // where the object really is
 };
 
 class Scanner {
 public:
+    // Readings kept per object for the core width. An object with more is over 24 cm wide: a ROBOT
+    // whatever its core (robotMinCm 18 cm), so its core width is never needed.
+    static constexpr uint8_t MAX_KEPT = 24;
+    static constexpr uint8_t MAX_WEAK = 6;    // largest weakHits
+
     Scanner() = default;
     explicit Scanner(const Params& p) : p_(p) {}
 
@@ -88,6 +105,7 @@ public:
         run_    = 0;
         gaps_   = 0;
         misses_ = 0;
+        nRecent_ = 0;
     }
 
     // One reading at x (cm travelled) of cm (0 = no echo). Returns true when an object has just
@@ -95,6 +113,7 @@ public:
     bool update(float x, float cm) {
         const bool hit = cm >= p_.minCm && cm <= p_.maxCm;
         if (!open_) {
+            ++tick_;
             if (!hit) {                 // not started yet: too many misses cancel the readings so far
                 if (run_ > 0 && ++gaps_ > p_.startGaps) run_ = 0;
                 return false;
@@ -103,9 +122,10 @@ public:
             add(x, cm);
             gaps_ = 0;
             if (++run_ >= p_.startReadings) {
-                open_   = true;
-                misses_ = 0;
+                open(false);
+                return false;
             }
+            if (faintStart(x, cm)) open(true);
             return false;
         }
         if (hit) {
@@ -138,6 +158,7 @@ private:
         obj_.xLast    = x;
         obj_.readings = 0;
         near1_ = near2_ = 1e9f;
+        nKept_ = 0;
     }
 
     void add(float x, float cm) {
@@ -149,28 +170,97 @@ private:
         } else if (cm < near2_) {
             near2_ = cm;
         }
+        if (nKept_ < MAX_KEPT) {
+            keptX_[nKept_]  = x;
+            keptCm_[nKept_] = cm;
+            ++nKept_;
+        }
+    }
+
+    void open(bool faint) {
+        open_      = true;
+        misses_    = 0;
+        nRecent_   = 0;
+        obj_.faint = faint;
+    }
+
+    // Remembers this reading among the recent ones; true if the last weakHits of them make a FAINT
+    // object. Then the object is rebuilt from those readings.
+    bool faintStart(float x, float cm) {
+        const uint8_t need = p_.weakHits < MAX_WEAK ? p_.weakHits : MAX_WEAK;
+        if (need < 2) return false;
+        if (nRecent_ == MAX_WEAK) {               // full: forget the oldest
+            for (uint8_t i = 1; i < MAX_WEAK; ++i) {
+                recentTick_[i - 1] = recentTick_[i];
+                recentX_[i - 1]    = recentX_[i];
+                recentCm_[i - 1]   = recentCm_[i];
+            }
+            --nRecent_;
+        }
+        recentTick_[nRecent_] = tick_;
+        recentX_[nRecent_]    = x;
+        recentCm_[nRecent_]   = cm;
+        ++nRecent_;
+        if (nRecent_ < need) return false;
+        const uint8_t first = nRecent_ - need;
+        if (static_cast<uint16_t>(tick_ - recentTick_[first]) >= p_.weakWindow) return false;
+        float lo = recentCm_[first], hi = recentCm_[first];
+        for (uint8_t i = first + 1; i < nRecent_; ++i) {
+            if (recentCm_[i] < lo) lo = recentCm_[i];
+            if (recentCm_[i] > hi) hi = recentCm_[i];
+        }
+        if (hi - lo > p_.weakSpreadCm) return false;
+        begin(recentX_[first]);
+        for (uint8_t i = first; i < nRecent_; ++i) add(recentX_[i], recentCm_[i]);
+        return true;
     }
 
     void finish() {
         obj_.width = obj_.xLast - obj_.xFirst;
         obj_.dist  = (obj_.readings >= 2) ? near2_ : near1_;
-        if (obj_.width < p_.noiseMaxCm)                  obj_.kind = Kind::Noise;
-        else if (obj_.width >= p_.robotMinCm)            obj_.kind = Kind::Robot;
-        else if (obj_.dist > p_.cubeMaxDistCm)           obj_.kind = Kind::Far;
-        else if (obj_.width <= cubeMaxAt(p_, obj_.dist)) obj_.kind = Kind::Cube;
-        else                                             obj_.kind = Kind::Obstacle;
-        open_ = false;
-        run_  = 0;
+        // Core: first and last kept reading within coreBandCm of the distance.
+        const float lim = obj_.dist + p_.coreBandCm;
+        int16_t a = -1, b = -1;
+        for (uint8_t i = 0; i < nKept_; ++i) {
+            if (keptCm_[i] <= lim) {
+                if (a < 0) a = i;
+                b = i;
+            }
+        }
+        if (a < 0) {                       // not kept (a very long object): use the full width
+            obj_.coreFirst = obj_.xFirst;
+            obj_.coreLast  = obj_.xLast;
+        } else {
+            obj_.coreFirst = keptX_[a];
+            obj_.coreLast  = keptX_[b];
+        }
+        obj_.core = obj_.coreLast - obj_.coreFirst;
+        if (obj_.width < p_.noiseMaxCm)                 obj_.kind = Kind::Noise;
+        else if (obj_.width >= p_.robotMinCm)           obj_.kind = Kind::Robot;
+        else if (obj_.dist > p_.cubeMaxDistCm)          obj_.kind = Kind::Far;
+        else if (obj_.core <= cubeMaxAt(p_, obj_.dist)) obj_.kind = Kind::Cube;
+        else                                            obj_.kind = Kind::Obstacle;
+        open_    = false;
+        run_     = 0;
+        nRecent_ = 0;
     }
 
-    Params  p_{};
-    Object  obj_{};
-    bool    open_   = false;
-    uint8_t run_    = 0;      // readings that counted before the object started
-    uint8_t gaps_   = 0;      // misses in a row before the object started
-    uint8_t misses_ = 0;      // misses in a row since the object started
-    float   near1_  = 1e9f;   // closest reading
-    float   near2_  = 1e9f;   // second closest
+    Params   p_{};
+    Object   obj_{};
+    bool     open_    = false;
+    uint8_t  run_     = 0;      // readings that counted before the object started
+    uint8_t  gaps_    = 0;      // misses in a row before the object started
+    uint8_t  misses_  = 0;      // misses in a row since the object started
+    float    near1_   = 1e9f;   // closest reading
+    float    near2_   = 1e9f;   // second closest
+    uint8_t  nKept_   = 0;      // readings of this object kept for the core width
+    float    keptX_[MAX_KEPT]  = {};
+    float    keptCm_[MAX_KEPT] = {};
+    uint16_t tick_    = 0;      // readings while no object is open (for the faint start window)
+    uint8_t  nRecent_ = 0;      // recent readings that counted, for the faint start
+    uint16_t recentTick_[MAX_WEAK] = {};
+    float    recentX_[MAX_WEAK]    = {};
+    float    recentCm_[MAX_WEAK]   = {};
 };
 
 }  // namespace scan
