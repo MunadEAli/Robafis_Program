@@ -153,10 +153,13 @@ constexpr uint8_t  ARM_PUSH_DEFAULT    = 1;      // 200 ms
 constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball end (Munad, 4 Dec)
 // Which eye rides on the black: 'R' = right eye on the line, left eye on white;
 // 'L' = the opposite; 'A' = whichever edge the start sweep finds first.
-// 'A' (4 Dec, 16:55 runs): with 'L' the robot was put down with the right eye on the line, so it
-// ignored the line and searched (left first) away from it. Left and right are easy to mix up when
-// placing the robot, so it now follows whichever eye is on the line when g is pressed.
-constexpr char     FOLLOW_EYE_ON_LINE  = 'A';
+// 'L' (9 Dec, tests/results/2026-12-09_line_follow.csv): the robot drifts slightly right, which
+// pulls it off the line on its own side when the LEFT eye rides the line (handled well: crossed
+// 1-2 %) but pushes it ACROSS the line when the right eye does (crossed 8-13 %, hard turns back).
+// Put down with the right eye on the line, the start sweep carries on until the left eye has it.
+// (On 4 Dec 'L' gave NO_LINE_FOUND, but the wheels hardly turned in that search: 4 and 0 pulses,
+// old motors. Then 'A' = whichever eye is on the line when g is pressed.)
+constexpr char     FOLLOW_EYE_ON_LINE  = 'L';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
 // Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
 constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;

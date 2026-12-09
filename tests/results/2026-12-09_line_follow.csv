@@ -1,0 +1,19 @@
+# 9 Dec 2026, hw_robot (g) on the assembled robot, on the arena mat (Munad). Wheel speed control ON,
+# PWM 140, no IMU. Sensor 12 cm ahead of the axle middle, 1.3 cm right, ~1 cm between the eyes,
+# 1.5 cm above the mat. Every run stopped by hand at the end of the line (no LINE_LOST).
+# preset 1 = soft 10 / hard 50, preset 2 = soft 20 / hard 50, preset 3 = soft 35 / hard 70; all with
+# learned bias (up to 10) and rescue (25 after 200 ms off, hard after 400 ms).
+# Munad: preset 1 looked the smoothest. Preset 1 sways ~2 times a second, preset 3 ~3.5.
+# Left eye on the line: crossed 1-2 %. Right eye: 8-13 %, bias negative -> the robot drifts right,
+# which pushes it ACROSS the line when the right eye rides it. -> FOLLOW_EYE_ON_LINE = 'L'.
+# R line: result, eye, followed_ms, edge_ms, white_ms, both_black_ms, crossed_ms, white_after_cross_ms,
+# enc_left, enc_right, heading (0 = no IMU). Logs: device-monitor-261209-120929 / -121510.
+# run,preset,eye,followed_ms,edge_ms,white_ms,both_black_ms,crossed_ms,white_after_cross_ms,enc_left,enc_right,bias_end
+1,1,L,4614,2360,2109,0,80,65,-1733,-1708,1.1
+2,2,R,2696,742,328,0,370,1256,-901,-984,-10.0
+3,3,L,3085,1766,1103,0,65,151,-1139,-1024,4.5
+4,1,L,3893,2187,1565,0,96,45,-1534,-1530,4.9
+5,1,L,4837,2671,1990,0,106,70,-1821,-1824,5.1
+6,1,L,4539,2404,1929,0,71,135,-1796,-1778,2.7
+7,1,R,4754,2102,1870,0,387,395,-1852,-1817,-5.5
+8,1,R,5116,2386,1882,0,501,347,-1949,-1913,-3.3
