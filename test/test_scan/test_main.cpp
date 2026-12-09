@@ -1,5 +1,6 @@
 // Cube scan tests (src/core/scan.h) - run on the PC with:  pio test -e test
-// Readings are fed 1.1 cm apart: hw_robot reads every 50 ms at about 22 cm/s (PWM 140).
+// Readings are fed 1.1 cm apart: hw_robot reads every 50 ms at about 21 cm/s (PWM 140).
+// The tests marked "9 Dec" feed the readings the robot really made that day (logs, hw_robot g).
 #include <unity.h>
 #include "core/scan.h"
 
@@ -46,7 +47,6 @@ void test_cube_at_10cm_is_a_cube() {
     TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.6f, f.last.width);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.1f, f.last.dist);             // second closest
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.6f - 2 * 10.1f * 0.25f, f.last.trueWidth);
     TEST_ASSERT_EQUAL_UINT8(7, f.last.readings);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 5 * STEP + 3 * STEP, f.last.centre());   // first at 5, last at 11
 }
@@ -62,35 +62,116 @@ void test_wide_echo_is_a_robot() {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 23.1f, f.last.width);
 }
 
+// A robot-sized echo is a ROBOT even far away (it must never be taken for a cube or ignored).
+void test_wide_echo_far_away_is_still_a_robot() {
+    Feed f;
+    float wide[22];
+    for (float& v : wide) v = 21.0f;
+    f.run(wide, 22);
+    f.misses(3);
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Robot);
+}
+
 // Between cube and robot: OBSTACLE (don't grab).
 void test_middle_width_is_an_obstacle() {
     Feed f;
     float mid[13];
     for (float& v : mid) v = 10.0f;
-    f.run(mid, 13);                                    // 13.2 cm apparent, 8.2 estimated
+    f.run(mid, 13);                                    // 13.2 cm seen
     f.misses(3);
     TEST_ASSERT_TRUE(f.last.kind == Kind::Obstacle);
 }
 
-// A cube deep in the deposit looks wider (the beam widens): still a cube. A fixed "12 cm" limit
-// would have called this 12.1 cm echo an obstacle.
-void test_far_cube_is_still_a_cube() {
+// 9 Dec: a cube at 11.5 cm, 9 readings, 8.6 cm wide on the robot (8.8 here): CUBE.
+void test_9dec_cube_is_a_cube() {
     Feed f;
-    float far[12];
-    for (float& v : far) v = 20.0f;
-    f.run(far, 12);                                    // 12.1 cm apparent at 20 cm -> 2.1 cm
-    f.misses(3);
+    const float cube[] = {13.4f, 13.5f, 13.5f, 13.5f, 11.8f, 11.5f, 11.1f, 14.1f, 13.3f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(cube, 12));
     TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 11.5f, f.last.dist);
 }
 
-// The same 12.1 cm echo close by (5 cm) is not a cube.
-void test_same_width_close_by_is_not_a_cube() {
+// 9 Dec: the box ~20 cm away, 13.9 cm wide on the robot. The first rule (width minus the beam's
+// widening, 2 x 19.7 x 0.25) called it a 4 cm cube and stopped. Now it is too far for a cube.
+void test_9dec_box_far_away_is_not_a_cube() {
+    Feed f;
+    const float box[] = {21.3f, 19.7f, 19.6f, 19.9f, 20.0f, 20.9f, 21.2f, 21.5f, 0,
+                         21.0f, 20.4f, 20.1f, 20.2f, 21.1f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(box, 17));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Far);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 19.7f, f.last.dist);
+}
+
+// 9 Dec: the other object at ~19 cm, 10.8 cm wide: also too far for a cube.
+void test_9dec_object_at_19cm_is_far() {
+    Feed f;
+    const float obj[] = {20.9f, 19.4f, 0, 19.6f, 18.8f, 18.8f, 19.0f, 19.5f, 20.7f, 21.6f, 22.9f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(obj, 14));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Far);
+}
+
+// 9 Dec: something 12-15 cm away, 14 readings in a row, 13.8 cm wide: not a cube.
+void test_9dec_wide_object_near_is_an_obstacle() {
+    Feed f;
+    const float obj[] = {14.4f, 13.8f, 14.9f, 12.8f, 14.5f, 13.0f, 13.5f, 12.1f, 13.5f, 12.5f,
+                         13.7f, 12.2f, 14.1f, 14.4f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(obj, 17));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Obstacle);
+}
+
+// The same cube-sized echo is a CUBE up to cubeMaxDistCm (15 cm) and FAR beyond.
+void test_cube_sized_echo_counts_only_when_near() {
+    Feed a;
+    float near[8];
+    for (float& v : near) v = 15.0f;
+    a.run(near, 8);
+    a.misses(3);
+    TEST_ASSERT_TRUE(a.last.kind == Kind::Cube);
+
+    Feed b;
+    float far[8];
+    for (float& v : far) v = 16.0f;
+    b.run(far, 8);
+    b.misses(3);
+    TEST_ASSERT_TRUE(b.last.kind == Kind::Far);
+}
+
+// The same 12.1 cm echo close by is not a cube either: too wide.
+void test_too_wide_close_by_is_not_a_cube() {
     Feed f;
     float near[12];
     for (float& v : near) v = 5.0f;
-    f.run(near, 12);                                   // 12.1 - 2.5 = 9.6 cm
+    f.run(near, 12);                                   // 12.1 cm seen
     f.misses(3);
     TEST_ASSERT_TRUE(f.last.kind == Kind::Obstacle);
+}
+
+// 9 Dec: the cube's echo came back only every other reading. One miss is allowed between the
+// first two readings, so the object starts at the very first one (60.2 cm on the robot).
+void test_9dec_one_gap_allowed_at_the_start() {
+    Feed f;
+    const float cube[] = {12.6f, 0, 11.9f, 15.3f, 0, 11.5f, 12.7f, 0, 13.5f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(cube, 12));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, f.last.xFirst);       // the 12.6 reading
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 8 * STEP, f.last.width);
+    TEST_ASSERT_EQUAL_UINT8(6, f.last.readings);
+}
+
+// Two misses in a row before the second reading: no object (two stray echoes far apart).
+void test_two_gaps_at_the_start_cancel_it() {
+    Feed f;
+    const float stray[] = {14.0f, 0, 0, 14.0f, 0, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(0, f.run(stray, 8));
+    TEST_ASSERT_FALSE(f.s.seeing());
+}
+
+// Two stray echoes with one miss between do start an object, but it is far too short: NOISE.
+void test_two_strays_one_gap_apart_are_noise() {
+    Feed f;
+    const float stray[] = {14.0f, 0, 14.0f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(stray, 6));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Noise);
 }
 
 void test_single_stray_echo_is_not_an_object() {
@@ -139,10 +220,10 @@ void test_ends_only_after_three_misses() {
 void test_two_cubes_in_a_row() {
     Feed f;
     const float two[] = {10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 0, 0, 0, 0,
-                         15.0f, 15.0f, 15.0f, 15.0f, 15.0f, 15.0f, 15.0f, 0, 0, 0};
+                         13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 0, 0, 0};
     TEST_ASSERT_EQUAL_INT(2, f.run(two, 20));
     TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 15.0f, f.last.dist);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 13.0f, f.last.dist);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 10 * STEP, f.last.xFirst);
 }
 
@@ -178,9 +259,17 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_cube_at_10cm_is_a_cube);
     RUN_TEST(test_wide_echo_is_a_robot);
+    RUN_TEST(test_wide_echo_far_away_is_still_a_robot);
     RUN_TEST(test_middle_width_is_an_obstacle);
-    RUN_TEST(test_far_cube_is_still_a_cube);
-    RUN_TEST(test_same_width_close_by_is_not_a_cube);
+    RUN_TEST(test_9dec_cube_is_a_cube);
+    RUN_TEST(test_9dec_box_far_away_is_not_a_cube);
+    RUN_TEST(test_9dec_object_at_19cm_is_far);
+    RUN_TEST(test_9dec_wide_object_near_is_an_obstacle);
+    RUN_TEST(test_cube_sized_echo_counts_only_when_near);
+    RUN_TEST(test_too_wide_close_by_is_not_a_cube);
+    RUN_TEST(test_9dec_one_gap_allowed_at_the_start);
+    RUN_TEST(test_two_gaps_at_the_start_cancel_it);
+    RUN_TEST(test_two_strays_one_gap_apart_are_noise);
     RUN_TEST(test_single_stray_echo_is_not_an_object);
     RUN_TEST(test_short_burst_is_noise);
     RUN_TEST(test_readings_out_of_range_do_not_count);

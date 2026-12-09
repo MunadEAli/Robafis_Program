@@ -1,59 +1,62 @@
 #pragma once
 // SCAN: cube or robot from the side ultrasonic, by how wide the object looks while the robot drives
-// past it. Pure logic, no Arduino: tested on the PC by test/test_scan. The desk program hw_robot
-// runs it while following the line (key g) and stops at a cube.
+// past it, and how far away it is. Pure logic, no Arduino: tested on the PC by test/test_scan. The
+// desk program hw_robot runs it while following the line (key g) and stops at a cube.
 //
 // How (plan, "SCAN: cube or robot from the side ultrasonic"):
 // - One reading every few cm while the robot drives forward: x = how far the robot has travelled
 //   (cm, from the encoders), cm = the echo distance (0 = no echo).
 // - A reading counts if it is between minCm and maxCm. maxCm = the far edge of the deposit: farther
 //   echoes are the room, the other side of the field, or nothing; closer than minCm is not trusted.
-// - An object STARTS after startReadings readings in a row that count (one stray echo is not an
-//   object) and ENDS after endMisses readings in a row that don't (a dropout or two inside is ok).
-// - Apparent width = x of its last reading - x of its first.
+// - An object STARTS after startReadings readings that count, with at most startGaps misses in a row
+//   between them (a cube's echo can come back only every other reading; one stray echo is still not
+//   an object). It ENDS after endMisses readings in a row that don't count.
+// - Width seen = x of its last reading - x of its first.
+// - Distance = the SECOND-closest reading: edge readings come out up to 5 cm too long (so not the
+//   mean), and a single short outlier at an edge (desk test: 7.3 cm for a cube at 14 cm) is skipped.
 //
-// The beam is a cone, so an object looks wider than it is, and more so the farther away it is:
-//     w_app = w + 2 d spread          (spread = tan of half the effective beam angle)
-// Desk test 4 (tests/results/2026-11-27_ultrasonic.csv): a 3 cm cube looked 7-9 cm wide at 8-14 cm,
-// a 16 cm ruler 23 cm at 10 cm. A fixed limit on w_app ("cube up to 12 cm") would fail for a cube
-// deep in a deposit: at 20 cm it should look about 13 cm wide. So the width is estimated back,
-//     w = w_app - 2 d spread
-// and the limits apply to w. With spread 0.25 the desk test gives w = 2-5 cm for the cube and 18 cm
-// for the 16 cm ruler: a wide gap between "cube" and "robot".
+// The beam is a cone, so everything looks wider than it is: about 5-7 cm wider at 8-14 cm.
+//   Desk test 4 (sensor still):   a 3 cm cube looked 6-9 cm wide at 8-14 cm, a 16 cm ruler 23 cm.
+//   9 Dec, robot driving:         a cube at 11.5-12 cm looked 8.5 cm wide; two objects at 8-12 cm
+//                                 looked 13.8 cm wide (not cubes); two at 19-20 cm looked 10.8 and
+//                                 13.9 cm wide, and one of them was a box much bigger than a cube.
+// Far away, a box can look as narrow as a cube. The first version subtracted the beam's widening
+// (2 x distance x 0.25) and so took the box at 20 cm for a cube. Now a cube must also be NEAR:
+// cubes sit in the middle of the deposit (~11.5 cm from the sensor, measured), and the arm cannot
+// reach much farther anyway. Kinds, checked in this order:
 //
-// Distance d = the SECOND-closest reading: edge readings come out up to 5 cm too long (so not the
-// mean), and a single short outlier at an edge (desk test: 7.3 cm for a cube at 14 cm) is skipped.
-//
-// Kind:  w_app < noiseMaxCm      NOISE     a stray echo or two, not an object: ignore
-//        w <= cubeMaxCm          CUBE
-//        w >= robotMinCm         ROBOT     the other robot (or anything that big)
-//        in between              OBSTACLE  not a cube: don't grab
+//        width < noiseMaxCm         NOISE     a stray echo or two, not an object: ignore
+//        width >= robotMinCm        ROBOT     the other robot (or anything that big), at any distance
+//        dist > cubeMaxDistCm       FAR       too far for the arm: never a cube
+//        width <= cubeMaxCm         CUBE
+//        in between                 OBSTACLE  not a cube: don't grab
 //
 // Not handled: two cubes closer together than the beam is wide merge into one wide echo (OBSTACLE
-// or ROBOT), and a moving robot's width is meaningless. Both are fine for the auto-test.
+// or ROBOT), a moving robot's width is meaningless, and only the corner of a robot in the beam can
+// look like a cube (the colour sensor will then find no cube colour). Fine for the auto-test.
 
 #include <stdint.h>
 
 namespace scan {
 
-enum class Kind : uint8_t { Noise, Cube, Obstacle, Robot };
+enum class Kind : uint8_t { Noise, Cube, Obstacle, Robot, Far };
 
 struct Params {
     float   minCm         = 3.0f;    // closer readings are not trusted
     float   maxCm         = 25.0f;   // farther readings are not this object
-    uint8_t startReadings = 2;       // readings in a row that count: an object starts
-    uint8_t endMisses     = 3;       // readings in a row that don't: it ends
-    float   spread        = 0.25f;   // extra apparent width per side, per cm of distance
-    float   noiseMaxCm    = 4.0f;    // apparent width below this: NOISE
-    float   cubeMaxCm     = 7.0f;    // estimated width up to this: CUBE
-    float   robotMinCm    = 11.0f;   // estimated width from this: ROBOT
+    uint8_t startReadings = 2;       // readings that count: an object starts...
+    uint8_t startGaps     = 1;       // ...with at most this many misses in a row between them
+    uint8_t endMisses     = 3;       // readings in a row that don't count: it ends
+    float   noiseMaxCm    = 4.0f;    // width seen below this: NOISE
+    float   cubeMaxCm     = 11.0f;   // width seen up to this: CUBE (if near enough)
+    float   robotMinCm    = 18.0f;   // width seen from this: ROBOT
+    float   cubeMaxDistCm = 15.0f;   // farther than this: FAR, never a cube
 };
 
 struct Object {
     float   xFirst;      // x of the first reading on it, cm travelled
     float   xLast;       // x of the last reading on it
-    float   width;       // apparent width = xLast - xFirst
-    float   trueWidth;   // estimated real width = width - 2 dist spread (can be < 0 for a cube)
+    float   width;       // width seen = xLast - xFirst
     float   dist;        // cm from the sensor (second-closest reading)
     uint8_t readings;    // readings that counted
     Kind    kind;
@@ -72,6 +75,7 @@ public:
     void reset() {
         open_   = false;
         run_    = 0;
+        gaps_   = 0;
         misses_ = 0;
     }
 
@@ -80,12 +84,13 @@ public:
     bool update(float x, float cm) {
         const bool hit = cm >= p_.minCm && cm <= p_.maxCm;
         if (!open_) {
-            if (!hit) {                 // not started yet: a miss cancels the readings so far
-                run_ = 0;
+            if (!hit) {                 // not started yet: too many misses cancel the readings so far
+                if (run_ > 0 && ++gaps_ > p_.startGaps) run_ = 0;
                 return false;
             }
             if (run_ == 0) begin(x);
             add(x, cm);
+            gaps_ = 0;
             if (++run_ >= p_.startReadings) {
                 open_   = true;
                 misses_ = 0;
@@ -136,13 +141,13 @@ private:
     }
 
     void finish() {
-        obj_.width     = obj_.xLast - obj_.xFirst;
-        obj_.dist      = (obj_.readings >= 2) ? near2_ : near1_;
-        obj_.trueWidth = obj_.width - 2.0f * obj_.dist * p_.spread;
-        if (obj_.width < p_.noiseMaxCm)          obj_.kind = Kind::Noise;
-        else if (obj_.trueWidth <= p_.cubeMaxCm) obj_.kind = Kind::Cube;
-        else if (obj_.trueWidth >= p_.robotMinCm) obj_.kind = Kind::Robot;
-        else                                      obj_.kind = Kind::Obstacle;
+        obj_.width = obj_.xLast - obj_.xFirst;
+        obj_.dist  = (obj_.readings >= 2) ? near2_ : near1_;
+        if (obj_.width < p_.noiseMaxCm)         obj_.kind = Kind::Noise;
+        else if (obj_.width >= p_.robotMinCm)   obj_.kind = Kind::Robot;
+        else if (obj_.dist > p_.cubeMaxDistCm)  obj_.kind = Kind::Far;
+        else if (obj_.width <= p_.cubeMaxCm)    obj_.kind = Kind::Cube;
+        else                                    obj_.kind = Kind::Obstacle;
         open_ = false;
         run_  = 0;
     }
@@ -150,7 +155,8 @@ private:
     Params  p_{};
     Object  obj_{};
     bool    open_   = false;
-    uint8_t run_    = 0;      // readings in a row before the object started
+    uint8_t run_    = 0;      // readings that counted before the object started
+    uint8_t gaps_   = 0;      // misses in a row before the object started
     uint8_t misses_ = 0;      // misses in a row since the object started
     float   near1_  = 1e9f;   // closest reading
     float   near2_  = 1e9f;   // second closest

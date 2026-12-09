@@ -47,22 +47,25 @@ constexpr uint8_t  US_STEP_SAMPLES  = 5;     // readings per ruler position in s
 constexpr float    US_STEP_CM       = 1.0f;  // ruler step between positions in step mode
 
 // ---------- SCAN: cube or robot by apparent width (src/core/scan.h; desk test 4, tests/results/2026-11-27_ultrasonic.csv) ----------
-// Measured, sensor still: a 3 cm cube looks 7-9 cm wide at 8-14 cm; a 16 cm flat object looks ~23 cm wide
-// at 10 cm (the echo reaches ~3.5 cm past each end). Edge readings come out up to ~5 cm too long.
-// The beam widens with distance: a cube deep in a deposit (20 cm) would look ~13 cm wide, over a fixed
-// "cube up to 12 cm" limit. So the limits apply to the width estimated back from the distance,
-// w = w_app - 2 d spread: with spread 0.25, desk test 4 gives 2-5 cm for the cube, 18 cm for the ruler.
-// Where cubes are: the sensor face is ~7 cm left of the line (half the 14 cm robot), the deposit spans
-// 10-30 cm from the line, so a cube's near face is 3-20 cm from the sensor; the deposit's far edge ~23.
-constexpr uint16_t SCAN_PERIOD_MS      = 50;     // desk test 4's rate; 1.1 cm apart at PWM 140 (22 cm/s)
-constexpr float    SCAN_MIN_VALID_CM   = 3.0f;   // plan: shorter readings are not trusted
-constexpr float    SCAN_MAX_CM         = 25.0f;  // farther: not in the deposit (room, other robot's side)
-constexpr uint8_t  SCAN_START_READINGS = 2;      // plan: an object starts after 2 readings in a row
-constexpr uint8_t  SCAN_END_MISSES     = 3;      // plan: and ends after 3 misses in a row
-constexpr float    SCAN_BEAM_SPREAD    = 0.25f;  // extra apparent width per side, per cm of distance
-constexpr float    SCAN_NOISE_MAX_CM   = 4.0f;   // apparent width below this: stray echoes (cube: 7-9)
-constexpr float    SCAN_CUBE_MAX_CM    = 7.0f;   // estimated width up to this: CUBE (2.5-3 cm cube; desk 2-5)
-constexpr float    SCAN_ROBOT_MIN_CM   = 11.0f;  // from this: ROBOT (ruler: 18); in between: OBSTACLE
+// Desk test 4, sensor still: a 3 cm cube looks 6-9 cm wide at 8-14 cm; a 16 cm flat object looks ~23 cm
+// wide at 10 cm (the echo reaches ~3.5 cm past each end). Edge readings come out up to ~5 cm too long.
+// 9 Dec 2026 on the robot, driving (tests/results/2026-12-09_cube_scan.csv): a cube at 11.5-12 cm looked
+// 8.5 cm wide; objects at 19-20 cm looked 10.8 and 13.9 cm wide, and one of them was a box much bigger
+// than a cube. The first rule (subtract the beam's widening, 2 x distance x 0.25) stopped at both.
+// So far away a box can look as narrow as a cube, and a cube must also be NEAR to count: cubes sit in the
+// middle of the deposit, 20 cm from the line = ~11.5 cm from the sensor (measured), and the arm cannot
+// reach much farther. TBD: set SCAN_CUBE_MAX_DIST_CM from the arm's real reach once it is measured.
+constexpr uint16_t SCAN_PERIOD_MS        = 50;     // desk test 4's rate; ~1.05 cm apart at PWM 140
+constexpr float    SCAN_MIN_VALID_CM     = 3.0f;   // plan: shorter readings are not trusted
+constexpr float    SCAN_MAX_CM           = 25.0f;  // farther: not in the deposit (room, other robot's side)
+constexpr uint8_t  SCAN_START_READINGS   = 2;      // plan: an object starts after 2 readings that count...
+constexpr uint8_t  SCAN_START_GAPS       = 1;      // ...with 1 miss allowed between (9 Dec: a cube's echo
+                                                   //    came back only every other reading)
+constexpr uint8_t  SCAN_END_MISSES       = 3;      // plan: and ends after 3 misses in a row
+constexpr float    SCAN_NOISE_MAX_CM     = 4.0f;   // width seen below this: stray echoes (cube: 6-9)
+constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // width seen up to this: CUBE (cube 6-9; not cubes 13.8)
+constexpr float    SCAN_ROBOT_MIN_CM     = 18.0f;  // from this: ROBOT (16 cm ruler: 23); between: OBSTACLE
+constexpr float    SCAN_CUBE_MAX_DIST_CM = 15.0f;  // farther: FAR, never a cube (cube 11.5-12; box ~20)
 
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board

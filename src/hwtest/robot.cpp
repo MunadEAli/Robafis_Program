@@ -20,8 +20,9 @@
 // Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
 //   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
 // Cube scan (src/core/scan.h): o on/off. While line following, the side ultrasonic reads every
-//   cfg::SCAN_PERIOD_MS; the width an object shows while the robot drives past tells a cube from
-//   the other robot. A CUBE stops the robot; anything else is reported and following goes on.
+//   cfg::SCAN_PERIOD_MS; the width an object shows while the robot drives past, and its distance,
+//   tell a cube from the other robot. A CUBE stops the robot; anything else is reported and
+//   following goes on (FAR = too far for the arm, never a cube).
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
@@ -40,8 +41,8 @@
 // Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
 // While line following with the cube scan on: U,<t ms>,<cm>,<x cm travelled since following began>
 //   and when an object has passed:
-//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT>,<width seen cm>,<width estimated cm>,<distance cm>,
-//     <x first cm>,<x last cm>,<readings>
+//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT/FAR>,<width seen cm>,<distance cm>,<x first cm>,<x last cm>,
+//     <readings>
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
 //   whenever a sensor changes, and every 0.5 s anyway.
@@ -488,11 +489,12 @@ scan::Params scanParams() {
     p.minCm         = cfg::SCAN_MIN_VALID_CM;
     p.maxCm         = cfg::SCAN_MAX_CM;
     p.startReadings = cfg::SCAN_START_READINGS;
+    p.startGaps     = cfg::SCAN_START_GAPS;
     p.endMisses     = cfg::SCAN_END_MISSES;
-    p.spread        = cfg::SCAN_BEAM_SPREAD;
     p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
     p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
     p.robotMinCm    = cfg::SCAN_ROBOT_MIN_CM;
+    p.cubeMaxDistCm = cfg::SCAN_CUBE_MAX_DIST_CM;
     return p;
 }
 
@@ -502,6 +504,7 @@ const __FlashStringHelper* kindName(scan::Kind k) {
         case scan::Kind::Cube:     return F("CUBE");
         case scan::Kind::Obstacle: return F("OBSTACLE");
         case scan::Kind::Robot:    return F("ROBOT");
+        case scan::Kind::Far:      return F("FAR");
     }
     return F("?");
 }
@@ -524,8 +527,6 @@ void printObject(uint32_t now, const scan::Object& o) {
     out.print(',');
     out.print(o.width, 1);
     out.print(',');
-    out.print(o.trueWidth, 1);
-    out.print(',');
     out.print(o.dist, 1);
     out.print(',');
     out.print(o.xFirst, 1);
@@ -541,9 +542,7 @@ void printObject(uint32_t now, const scan::Object& o) {
     out.print(o.readings);
     out.print(F(" readings) at "));
     out.print(o.dist, 1);
-    out.print(F(" cm, so about "));
-    out.print(o.trueWidth, 1);
-    out.print(F(" cm really"));
+    out.print(F(" cm"));
 }
 
 // Following has ended: an object still in view is reported as it was.
@@ -593,6 +592,9 @@ bool updateScan(uint32_t now) {
             return false;
         case scan::Kind::Robot:
             out.println(F(" -> robot-sized, not a cube, following on"));
+            return false;
+        case scan::Kind::Far:
+            out.println(F(" -> too far away for a cube the arm can reach, following on"));
             return false;
     }
     return false;
@@ -671,7 +673,11 @@ void startFollow(uint32_t now) {
         out.print(cfg::SCAN_MIN_VALID_CM, 0);
         out.print('-');
         out.print(cfg::SCAN_MAX_CM, 0);
-        out.print(F(" cm, stops at a cube)"));
+        out.print(F(" cm; stops at a cube: up to "));
+        out.print(cfg::SCAN_CUBE_MAX_CM, 0);
+        out.print(F(" cm wide, up to "));
+        out.print(cfg::SCAN_CUBE_MAX_DIST_CM, 0);
+        out.print(F(" cm away)"));
     } else {
         out.print(F(", cube scan OFF"));
     }
@@ -680,7 +686,7 @@ void startFollow(uint32_t now) {
     out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
     if (scanOn) {
         out.println(F("# U,t,cm,x_cm = ultrasonic while following   "
-                      "O,t,kind,width seen,width estimated,distance,x first,x last,readings = an object"));
+                      "O,t,kind,width seen,distance,x first,x last,readings = an object"));
     }
 }
 

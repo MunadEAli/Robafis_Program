@@ -1,0 +1,20 @@
+# Cube scan while line following, on the robot. 9 Dec 2026, Munad. hw_robot g (firmware of commit 901ee77).
+# Ultrasonic on port 8 (pin 66), left side, read every 50 ms; line following at PWM 140, left eye, steering 1.
+# Readings ~1.05 cm apart (x from the encoders with the 6.4 cm design wheel: widths ~7 % too big for the 6 cm wheel).
+# Source: logs/device-monitor-261209-135242.log (runs started at t = 129683, 174094, 1038480, 1053342, 1084456 ms).
+# Columns: run start t (ms), x first, x last (cm since following began), readings that counted, width seen (cm),
+#   distance (second-closest reading, cm), kind given by the first rule (width - 2 x distance x 0.25: cube <= 7,
+#   robot >= 11), kind with the new rule (seen width: cube <= 11 and distance <= 15, robot >= 18, else FAR or
+#   OBSTACLE; one miss allowed at the start), what the object was.
+# Munad: one of the two objects at 19-20 cm was a box much bigger than a cube, and the robot should not have
+#   stopped there. Run 174094: the cube's echo came back only every other reading (12.6, -, 11.9, 15.3, -,
+#   11.5, 12.7, -, 13.5); the first rule lost the 12.6 because 2 readings in a row were needed to start.
+run_t_ms,x_first_cm,x_last_cm,readings,width_seen_cm,dist_cm,first_rule,new_rule,object
+129683,47.3,61.1,14,13.8,12.2,OBSTACLE,OBSTACLE,not a cube (to confirm)
+129683,65.5,79.3,12,13.8,8.2,OBSTACLE,OBSTACLE,not a cube (to confirm; distance grew 8 -> 13 cm along it)
+174094,54.7,55.7,2,1.1,17.7,NOISE,NOISE,stray echo
+174094,62.4,68.7,5,6.4,11.9,CUBE (stopped),,cube
+174094,60.2,68.7,6,8.5,11.9,,CUBE (stops),same cube with one miss allowed at the start
+1038480,14.9,23.5,9,8.6,11.5,CUBE (stopped),CUBE (stops),cube (to confirm)
+1053342,68.0,78.8,10,10.8,18.8,CUBE (stopped),FAR,box or cube (to confirm)
+1084456,34.0,48.0,13,13.9,19.7,CUBE (stopped),FAR,box or cube (to confirm)
