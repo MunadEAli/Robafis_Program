@@ -31,13 +31,14 @@ constexpr uint8_t MEGAPI_PORT_PIN1[9] = {0, 0, 0, 0, 0, 16, 62, 64, 67};  // ind
 constexpr uint8_t MEGAPI_PORT_PIN2[9] = {0, 0, 0, 0, 0, 17, 63, 65, 66};
 
 // ---------- Side ultrasonic (Me Ultrasonic, one signal pin = the port's second pin) ----------
-// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); now on port 7 (pin 65), see below. Measured 10.2 cm at 10 cm
+// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); now on port 8 (pin 66), see below. Measured 10.2 cm at 10 cm
 // and 30.0 cm at 30 cm. Port 5 (the shield's serial port, via its 2x2 socket) gave no echo on either
 // pin: 15-23 us blips at 10 cm, pin 17 resting HIGH. Suspect the 2x2 corner of the shield.
 // 30 Nov 2026: on the assembled robot it was plugged into port 7 (Munad); port 6 now has the IMU.
-// 4 Dec 2026: port 7 now has the line follower; the ultrasonic's port is not known (not needed for
-// line following). 0 = not plugged in: hw_robot never pings, hw_ultrasonic refuses to build.
-constexpr uint8_t  US_PORT          = 0;      // TBD: ask Munad when the ultrasonic is needed again
+// 4 Dec 2026: port 7 now has the line follower. 9 Dec 2026 (Munad): ultrasonic on port 8 (signal on
+// its second pin, 66 = A12), so the colour sensor is unplugged for now (see COLOR_PORT).
+// 0 = not plugged in: hw_robot never pings, hw_ultrasonic refuses to build.
+constexpr uint8_t  US_PORT          = 8;
 constexpr uint8_t  US_PIN           = MEGAPI_PORT_PIN2[US_PORT];
 constexpr uint16_t US_MAX_CM        = 60;    // farther echoes count as "no echo"
 constexpr uint32_t US_TIMEOUT_US    = US_MAX_CM * 58UL + 200UL;  // 3680 us: the longest a read may block
@@ -45,17 +46,29 @@ constexpr uint16_t US_DESK_PERIOD_MS = 50;   // desk test 4: 20 readings a secon
 constexpr uint8_t  US_STEP_SAMPLES  = 5;     // readings per ruler position in step mode (median kept)
 constexpr float    US_STEP_CM       = 1.0f;  // ruler step between positions in step mode
 
-// ---------- SCAN: cube or robot by apparent width (desk test 4, tests/results/2026-11-27_ultrasonic.csv) ----------
+// ---------- SCAN: cube or robot by apparent width (src/core/scan.h; desk test 4, tests/results/2026-11-27_ultrasonic.csv) ----------
 // Measured, sensor still: a 3 cm cube looks 7-9 cm wide at 8-14 cm; a 16 cm flat object looks ~23 cm wide
-// at 10 cm (the echo reaches ~3.5 cm past each end). Starting values, to re-check while driving (I2).
-constexpr float SCAN_CUBE_MAX_WIDTH_CM  = 12.0f;  // up to this: CUBE (measured max 9 + margin)
-constexpr float SCAN_ROBOT_MIN_WIDTH_CM = 16.0f;  // from this: ROBOT; in between: OBSTACLE, don't grab
-constexpr float SCAN_MIN_VALID_CM       = 3.0f;   // plan: shorter readings are not trusted
-// Edge readings come out up to ~5 cm too long, so an object's distance is its closest readings, not the mean.
+// at 10 cm (the echo reaches ~3.5 cm past each end). Edge readings come out up to ~5 cm too long.
+// The beam widens with distance: a cube deep in a deposit (20 cm) would look ~13 cm wide, over a fixed
+// "cube up to 12 cm" limit. So the limits apply to the width estimated back from the distance,
+// w = w_app - 2 d spread: with spread 0.25, desk test 4 gives 2-5 cm for the cube, 18 cm for the ruler.
+// Where cubes are: the sensor face is ~7 cm left of the line (half the 14 cm robot), the deposit spans
+// 10-30 cm from the line, so a cube's near face is 3-20 cm from the sensor; the deposit's far edge ~23.
+constexpr uint16_t SCAN_PERIOD_MS      = 50;     // desk test 4's rate; 1.1 cm apart at PWM 140 (22 cm/s)
+constexpr float    SCAN_MIN_VALID_CM   = 3.0f;   // plan: shorter readings are not trusted
+constexpr float    SCAN_MAX_CM         = 25.0f;  // farther: not in the deposit (room, other robot's side)
+constexpr uint8_t  SCAN_START_READINGS = 2;      // plan: an object starts after 2 readings in a row
+constexpr uint8_t  SCAN_END_MISSES     = 3;      // plan: and ends after 3 misses in a row
+constexpr float    SCAN_BEAM_SPREAD    = 0.25f;  // extra apparent width per side, per cm of distance
+constexpr float    SCAN_NOISE_MAX_CM   = 4.0f;   // apparent width below this: stray echoes (cube: 7-9)
+constexpr float    SCAN_CUBE_MAX_CM    = 7.0f;   // estimated width up to this: CUBE (2.5-3 cm cube; desk 2-5)
+constexpr float    SCAN_ROBOT_MIN_CM   = 11.0f;  // from this: ROBOT (ruler: 18); in between: OBSTACLE
 
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
+// 9 Dec 2026: UNPLUGGED, port 8 now has the ultrasonic. Before picking, give it a port with a white
+// (I2C) patch again (6, 7 or 8) and update this; hw_color refuses to build while it shares US_PORT.
 constexpr uint8_t  COLOR_PORT       = 8;      // plugged in by Munad, 27 Nov 2026
 constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // 67 (A13)
 constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // 66 (A12), LOW = on
@@ -238,6 +251,10 @@ constexpr float CUBE_SIZE_CM                = 3.0f;   // resource cube edge
 // ---------- Drive (TBD: measure on the robot) ----------
 constexpr float ENC_PULSES_PER_REV = 8.0f;    // encoder pulses per motor-shaft turn
 constexpr float DRIVE_GEAR_RATIO   = 46.67f;  // 185 rpm motors (check motor label)
+// Distance a wheel rolls per encoder pulse (about 0.054 cm with the 6.4 cm design wheel; Munad measured
+// 6 cm on 8 Dec: 0.050). TBD: measure (drive along a tape measure, count pulses).
+constexpr float DRIVE_CM_PER_PULSE =
+    3.14159265f * WHEEL_DIAMETER_CM / (ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO);
 constexpr float ARM_GEAR_RATIO     = 75.0f;   // 86 rpm motor (check motor label)
 // Wheel pulses for a 1 degree spin on the spot (each wheel rolls (base/2) x angle). From the TBD
 // numbers above: about 2.1. TBD: measure with hw_robot l/r and the IMU heading.

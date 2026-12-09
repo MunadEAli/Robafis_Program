@@ -19,6 +19,9 @@
 //   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong   (speed = a/d)
 // Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
 //   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
+// Cube scan (src/core/scan.h): o on/off. While line following, the side ultrasonic reads every
+//   cfg::SCAN_PERIOD_MS; the width an object shows while the robot drives past tells a cube from
+//   the other robot. A CUBE stops the robot; anything else is reported and following goes on.
 //
 // While a motor runs, 10 lines a second:
 //   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
@@ -35,6 +38,10 @@
 //   R,<result>,<edge>,<follow ms>,<ms white>,<ms edge>,<ms both black>,<ms crossed>,<ms white after cross>,
 //     <pulses left>,<pulses right>,<turned deg since g>
 // Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
+// While line following with the cube scan on: U,<t ms>,<cm>,<x cm travelled since following began>
+//   and when an object has passed:
+//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT>,<width seen cm>,<width estimated cm>,<distance cm>,
+//     <x first cm>,<x last cm>,<readings>
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
 //   whenever a sensor changes, and every 0.5 s anyway.
@@ -47,6 +54,7 @@
 #include <MeMegaPi.h>
 #include "config.h"
 #include "core/line_follow.h"
+#include "core/scan.h"
 #include "core/wheel_speed.h"
 #include "desk_io.h"
 
@@ -306,7 +314,7 @@ void printPercent(const __FlashStringHelper* label, linefollow::Place p, uint32_
     out.print(F(" %"));
 }
 
-void printFollowResult() {
+void printFollowResult(const __FlashStringHelper* why = nullptr) {
     const uint32_t ms = follower.followMs();
     out.print(F("R,"));
     out.print(resultName(follower.result()));
@@ -330,7 +338,7 @@ void printFollowResult() {
     out.println(headingDeg - followHeading0, 1);
 
     out.print(F("# line following ended: "));
-    out.println(resultWhy(follower.result()));
+    out.println(why ? why : resultWhy(follower.result()));
     if (ms > 0) {
         out.print(F("# followed "));
         out.print(ms / 1000.0f, 1);
@@ -347,12 +355,15 @@ void printFollowResult() {
     }
 }
 
-void stopFollow(uint32_t now) {        // a key stopped it
+void endScan();
+
+void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a key or a cube
     follower.stop(now);
     stopSpeedCtl();
     for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
     applyPwm();
-    printFollowResult();
+    printFollowResult(why);
+    endScan();
 }
 
 // drive = false: p1..p3 go to the motors as they are (single motor keys, raw direction).
@@ -460,6 +471,133 @@ float usCm() {
     return us / 58.0f;
 }
 
+// ---------- Cube scan while line following (o, src/core/scan.h) ----------
+scan::Scanner scanner;
+bool     scanOn     = cfg::US_PORT != 0;   // o switches it
+bool     scanning   = false;               // following now: readings are along the line
+uint32_t lastScanMs = 0;
+float    scanX0     = 0.0f;
+
+// How far the middle of the robot has rolled forward, cm (both wheels' encoders).
+float travelledCm() {
+    return 0.5f * static_cast<float>(fwdPulses(0) + fwdPulses(1)) * cfg::DRIVE_CM_PER_PULSE;
+}
+
+scan::Params scanParams() {
+    scan::Params p;
+    p.minCm         = cfg::SCAN_MIN_VALID_CM;
+    p.maxCm         = cfg::SCAN_MAX_CM;
+    p.startReadings = cfg::SCAN_START_READINGS;
+    p.endMisses     = cfg::SCAN_END_MISSES;
+    p.spread        = cfg::SCAN_BEAM_SPREAD;
+    p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
+    p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
+    p.robotMinCm    = cfg::SCAN_ROBOT_MIN_CM;
+    return p;
+}
+
+const __FlashStringHelper* kindName(scan::Kind k) {
+    switch (k) {
+        case scan::Kind::Noise:    return F("NOISE");
+        case scan::Kind::Cube:     return F("CUBE");
+        case scan::Kind::Obstacle: return F("OBSTACLE");
+        case scan::Kind::Robot:    return F("ROBOT");
+    }
+    return F("?");
+}
+
+// Following has begun: start a new scan leg.
+void beginScan(uint32_t now) {
+    if (!scanOn) return;
+    scanner.setParams(scanParams());
+    scanner.reset();
+    scanX0     = travelledCm();
+    lastScanMs = now - cfg::SCAN_PERIOD_MS;   // first reading at once
+    scanning   = true;
+}
+
+void printObject(uint32_t now, const scan::Object& o) {
+    out.print(F("O,"));
+    out.print(now);
+    out.print(',');
+    out.print(kindName(o.kind));
+    out.print(',');
+    out.print(o.width, 1);
+    out.print(',');
+    out.print(o.trueWidth, 1);
+    out.print(',');
+    out.print(o.dist, 1);
+    out.print(',');
+    out.print(o.xFirst, 1);
+    out.print(',');
+    out.print(o.xLast, 1);
+    out.print(',');
+    out.println(o.readings);
+    out.print(F("# "));
+    out.print(kindName(o.kind));
+    out.print(F(": seen "));
+    out.print(o.width, 1);
+    out.print(F(" cm wide ("));
+    out.print(o.readings);
+    out.print(F(" readings) at "));
+    out.print(o.dist, 1);
+    out.print(F(" cm, so about "));
+    out.print(o.trueWidth, 1);
+    out.print(F(" cm really"));
+}
+
+// Following has ended: an object still in view is reported as it was.
+void endScan() {
+    if (!scanning) return;
+    scanning = false;
+    if (scanner.flush()) {
+        printObject(millis(), scanner.object());
+        out.println(F(" - still in view when the robot stopped, not finished"));
+    }
+}
+
+// While following: one reading every SCAN_PERIOD_MS. Returns true when a CUBE has passed.
+bool updateScan(uint32_t now) {
+    if (!scanning || now - lastScanMs < cfg::SCAN_PERIOD_MS) return false;
+    lastScanMs = now;
+    const float x  = travelledCm() - scanX0;
+    const float cm = usCm();
+    out.print(F("U,"));
+    out.print(now);
+    out.print(',');
+    out.print(cm, 1);
+    out.print(',');
+    out.println(x, 1);
+    const bool wasSeeing = scanner.seeing();
+    if (!scanner.update(x, cm)) {
+        if (!wasSeeing && scanner.seeing()) {
+            out.print(F("# something at "));
+            out.print(scanner.closest(), 1);
+            out.println(F(" cm: measuring its width while driving past"));
+        }
+        return false;
+    }
+    const scan::Object& o = scanner.object();
+    printObject(now, o);
+    switch (o.kind) {
+        case scan::Kind::Cube:
+            out.print(F(" -> its middle is now "));
+            out.print(x - o.centre(), 1);
+            out.println(F(" cm behind the ultrasonic. STOP"));
+            return true;
+        case scan::Kind::Noise:
+            out.println(F(" -> too small for a cube (stray echo), ignored"));
+            return false;
+        case scan::Kind::Obstacle:
+            out.println(F(" -> not a cube (too wide), following on"));
+            return false;
+        case scan::Kind::Robot:
+            out.println(F(" -> robot-sized, not a cube, following on"));
+            return false;
+    }
+    return false;
+}
+
 // ---------- Line following: start and run ----------
 linefollow::Params followParams() {
     linefollow::Params p;
@@ -528,9 +666,22 @@ void startFollow(uint32_t now) {
     out.print(p.rescue2Ms);
     out.print(F(" ms)"));
     if (!imuOk) out.print(F(", no IMU: no heading check"));
+    if (scanOn) {
+        out.print(F(", cube scan ON ("));
+        out.print(cfg::SCAN_MIN_VALID_CM, 0);
+        out.print('-');
+        out.print(cfg::SCAN_MAX_CM, 0);
+        out.print(F(" cm, stops at a cube)"));
+    } else {
+        out.print(F(", cube scan OFF"));
+    }
     out.print(F(". s or space stops"));
     desk::endReply(now);
     out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
+    if (scanOn) {
+        out.println(F("# U,t,cm,x_cm = ultrasonic while following   "
+                      "O,t,kind,width seen,width estimated,distance,x first,x last,readings = an object"));
+    }
 }
 
 void updateFollow(uint32_t now) {
@@ -549,6 +700,7 @@ void updateFollow(uint32_t now) {
         stopSpeedCtl();
         printFollowLine(now, w);
         printFollowResult();
+        endScan();
         if (wasCtl) {
             printTrims();
             out.println();
@@ -559,6 +711,11 @@ void updateFollow(uint32_t now) {
         out.println(follower.edge() == linefollow::Edge::LineUnderLeftEye
                         ? F("# line found: LEFT eye on the line (riding its right edge), following")
                         : F("# line found: RIGHT eye on the line (riding its left edge), following"));
+        if (ph == linefollow::Phase::Follow) beginScan(now);
+    }
+    if (updateScan(now)) {
+        stopFollow(now, F("CUBE found, stopped next to it (g follows on)"));
+        return;
     }
     if (ph != lastPhase || follower.place() != lastPlace || now - lastFollowPrintMs >= cfg::FOLLOW_REPORT_MS) {
         lastPhase         = ph;
@@ -581,6 +738,7 @@ void printHelp() {
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
     out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
     out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
+    out.println(F("# o cube scan on/off while line following (ultrasonic: stops at a cube)"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -690,6 +848,12 @@ bool handle(char c, uint32_t now) {
             else out.print(usLive ? F("# ultrasonic live ON") : F("# ultrasonic live OFF"));
             desk::endReply(now);
             return true;
+        case 'o':
+            scanOn = (cfg::US_PORT != 0) && !scanOn;
+            if (cfg::US_PORT == 0) out.print(F("# ultrasonic not plugged in (US_PORT = 0 in config.h)"));
+            else out.print(scanOn ? F("# cube scan ON (next g)") : F("# cube scan OFF (next g)"));
+            desk::endReply(now);
+            return true;
         case 'n':
             lineLive = !lineLive;
             lastLine = 0xFF;   // print the current state at once
@@ -787,6 +951,8 @@ void setup() {
                                     : F("# line following does NOT use the IMU (sweep by wheel pulses)"));
     out.println(speedCtl ? F("# wheel speed control ON (k switches it)")
                          : F("# wheel speed control OFF (k switches it)"));
+    out.println(scanOn ? F("# cube scan while line following ON (o switches it)")
+                       : F("# cube scan OFF (ultrasonic not plugged in)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
@@ -822,7 +988,7 @@ void loop() {
         }
     }
 
-    if (usLive && now - lastUsMs >= 200) {
+    if (usLive && !scanning && now - lastUsMs >= 200) {   // the scan pings while following
         lastUsMs = now;
         out.print(F("U,"));
         out.print(now);

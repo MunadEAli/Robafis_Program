@@ -27,6 +27,10 @@
 #include "config.h"
 #include "desk_io.h"
 
+static_assert(cfg::COLOR_PORT != cfg::US_PORT,
+              "The ultrasonic is on the colour sensor's port: plug the colour sensor into another "
+              "port (6, 7 or 8) and set cfg::COLOR_PORT in config.h");
+
 namespace {
 
 // BH1745 registers (datasheet; same values as Makeblock's MeColorSensor.h).
