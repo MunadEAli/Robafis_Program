@@ -149,7 +149,9 @@ bool mpuRead(uint8_t reg, uint8_t* buf, uint8_t n) {
 bool imuInit() {
     uint8_t who = 0;
     if (!mpuRead(MPU_WHO_AM_I, &who, 1)) {
-        out.println(F("# IMU: no answer at I2C 0x68 (check the cable, port 6)"));
+        out.print(F("# IMU: no answer at I2C 0x68 (check the cable, port "));
+        out.print(cfg::IMU_PORT);
+        out.println(F("; only ports 6, 7 and 8 have I2C)"));
         return false;
     }
     out.print(F("# IMU: WHO_AM_I 0x"));

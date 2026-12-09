@@ -31,14 +31,14 @@ constexpr uint8_t MEGAPI_PORT_PIN1[9] = {0, 0, 0, 0, 0, 16, 62, 64, 67};  // ind
 constexpr uint8_t MEGAPI_PORT_PIN2[9] = {0, 0, 0, 0, 0, 17, 63, 65, 66};
 
 // ---------- Side ultrasonic (Me Ultrasonic, one signal pin = the port's second pin) ----------
-// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); now on port 8 (pin 66), see below. Measured 10.2 cm at 10 cm
+// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); on port 6 again now, see below. Measured 10.2 cm at 10 cm
 // and 30.0 cm at 30 cm. Port 5 (the shield's serial port, via its 2x2 socket) gave no echo on either
 // pin: 15-23 us blips at 10 cm, pin 17 resting HIGH. Suspect the 2x2 corner of the shield.
 // 30 Nov 2026: on the assembled robot it was plugged into port 7 (Munad); port 6 now has the IMU.
-// 4 Dec 2026: port 7 now has the line follower. 9 Dec 2026 (Munad): ultrasonic on port 8 (signal on
-// its second pin, 66 = A12), so the colour sensor is unplugged for now (see COLOR_PORT).
+// 4 Dec 2026: port 7 now has the line follower. 9 Dec 2026 (Munad): ultrasonic on port 8 (pin 66) in the
+// morning, then on port 6 (signal on its second pin, 63 = A9) for the afternoon runs (IMU moved to port 5).
 // 0 = not plugged in: hw_robot never pings, hw_ultrasonic refuses to build.
-constexpr uint8_t  US_PORT          = 8;
+constexpr uint8_t  US_PORT          = 6;
 constexpr uint8_t  US_PIN           = MEGAPI_PORT_PIN2[US_PORT];
 constexpr uint16_t US_MAX_CM        = 60;    // farther echoes count as "no echo"
 constexpr uint32_t US_TIMEOUT_US    = US_MAX_CM * 58UL + 200UL;  // 3680 us: the longest a read may block
@@ -78,8 +78,9 @@ constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
-// 9 Dec 2026: UNPLUGGED, port 8 now has the ultrasonic. Before picking, give it a port with a white
-// (I2C) patch again (6, 7 or 8) and update this; hw_color refuses to build while it shares US_PORT.
+// 9 Dec 2026: unplugged while the ultrasonic used port 8; the ultrasonic is on port 6 since the afternoon,
+// so port 8 is free again. The colour sensor AND the IMU each need a port with a white (I2C) patch
+// (6, 7 or 8). hw_color refuses to build while it shares US_PORT.
 constexpr uint8_t  COLOR_PORT       = 8;      // plugged in by Munad, 27 Nov 2026
 constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // 67 (A13)
 constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // 66 (A12), LOW = on
@@ -98,7 +99,9 @@ constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
 constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
-constexpr uint8_t  IMU_PORT         = 6;      // plugged in by Munad, 30 Nov 2026 (white I2C port)
+// 9 Dec 2026 (Munad): moved from port 6 to port 5. It does NOT answer there ("no answer at I2C 0x68"):
+// port 5 has no I2C (white) wires. It needs port 6, 7 or 8 (the port number itself is only for messages).
+constexpr uint8_t  IMU_PORT         = 5;
 constexpr uint8_t  IMU_I2C_ADDR     = 0x68;
 constexpr uint8_t  IMU_DLPF_CFG     = 3;      // plan: on-chip low-pass 44 Hz
 constexpr float    IMU_GYRO_LSB_PER_DPS = 65.5f;    // +-500 deg/s range (datasheet)
