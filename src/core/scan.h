@@ -20,15 +20,19 @@
 //   9 Dec, robot driving:         a cube at 11.5-12 cm looked 8.5 cm wide; two objects at 8-12 cm
 //                                 looked 13.8 cm wide (not cubes); two at 19-20 cm looked 10.8 and
 //                                 13.9 cm wide, and one of them was a box much bigger than a cube.
-// Far away, a box can look as narrow as a cube. The first version subtracted the beam's widening
-// (2 x distance x 0.25) and so took the box at 20 cm for a cube. Now a cube must also be NEAR:
-// cubes sit in the middle of the deposit (~11.5 cm from the sensor, measured), and the arm cannot
-// reach much farther anyway. Kinds, checked in this order:
+// A small cube looks wider the farther away it is (the beam widens), but a flat box face looked
+// about as wide at 20 cm as at 8-12 cm. The first version subtracted the whole beam widening
+// (2 x distance x 0.25 = 10 cm at 20 cm) and so took the box at 20 cm for a cube.
+// Cubes can be anywhere in the deposit, up to ~20 cm from the sensor (Munad, 9 Dec). So the widest
+// a cube may look grows with its distance, but more gently, through the 9 Dec points:
+//     cubeMax(d) = cubeMaxCm + cubeGrowPerCm x (d - cubeRefCm)     11.0 cm at 12 cm, 12.5 at 20 cm
+// (cube 8.5 at 12 cm and, taken as a cube, 10.8 at 18.8 cm: inside; box 13.8 at 8-12 cm and 13.9
+// at 19.7 cm: outside). Kinds, checked in this order:
 //
 //        width < noiseMaxCm         NOISE     a stray echo or two, not an object: ignore
 //        width >= robotMinCm        ROBOT     the other robot (or anything that big), at any distance
-//        dist > cubeMaxDistCm       FAR       too far for the arm: never a cube
-//        width <= cubeMaxCm         CUBE
+//        dist > cubeMaxDistCm       FAR       farther than any cube in a deposit: never a cube
+//        width <= cubeMax(dist)     CUBE
 //        in between                 OBSTACLE  not a cube: don't grab
 //
 // Not handled: two cubes closer together than the beam is wide merge into one wide echo (OBSTACLE
@@ -48,10 +52,17 @@ struct Params {
     uint8_t startGaps     = 1;       // ...with at most this many misses in a row between them
     uint8_t endMisses     = 3;       // readings in a row that don't count: it ends
     float   noiseMaxCm    = 4.0f;    // width seen below this: NOISE
-    float   cubeMaxCm     = 11.0f;   // width seen up to this: CUBE (if near enough)
+    float   cubeMaxCm     = 11.0f;   // width seen up to this at cubeRefCm: CUBE
+    float   cubeRefCm     = 12.0f;   // distance where cubeMaxCm applies
+    float   cubeGrowPerCm = 0.19f;   // the cube limit grows this much per cm farther (shrinks nearer)
     float   robotMinCm    = 18.0f;   // width seen from this: ROBOT
-    float   cubeMaxDistCm = 15.0f;   // farther than this: FAR, never a cube
+    float   cubeMaxDistCm = 22.0f;   // farther than this: FAR, never a cube
 };
+
+// The widest a cube may look at distance d (cm).
+inline float cubeMaxAt(const Params& p, float d) {
+    return p.cubeMaxCm + p.cubeGrowPerCm * (d - p.cubeRefCm);
+}
 
 struct Object {
     float   xFirst;      // x of the first reading on it, cm travelled
@@ -143,11 +154,11 @@ private:
     void finish() {
         obj_.width = obj_.xLast - obj_.xFirst;
         obj_.dist  = (obj_.readings >= 2) ? near2_ : near1_;
-        if (obj_.width < p_.noiseMaxCm)         obj_.kind = Kind::Noise;
-        else if (obj_.width >= p_.robotMinCm)   obj_.kind = Kind::Robot;
-        else if (obj_.dist > p_.cubeMaxDistCm)  obj_.kind = Kind::Far;
-        else if (obj_.width <= p_.cubeMaxCm)    obj_.kind = Kind::Cube;
-        else                                    obj_.kind = Kind::Obstacle;
+        if (obj_.width < p_.noiseMaxCm)                  obj_.kind = Kind::Noise;
+        else if (obj_.width >= p_.robotMinCm)            obj_.kind = Kind::Robot;
+        else if (obj_.dist > p_.cubeMaxDistCm)           obj_.kind = Kind::Far;
+        else if (obj_.width <= cubeMaxAt(p_, obj_.dist)) obj_.kind = Kind::Cube;
+        else                                             obj_.kind = Kind::Obstacle;
         open_ = false;
         run_  = 0;
     }

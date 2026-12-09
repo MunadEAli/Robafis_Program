@@ -51,10 +51,11 @@ constexpr float    US_STEP_CM       = 1.0f;  // ruler step between positions in 
 // wide at 10 cm (the echo reaches ~3.5 cm past each end). Edge readings come out up to ~5 cm too long.
 // 9 Dec 2026 on the robot, driving (tests/results/2026-12-09_cube_scan.csv): a cube at 11.5-12 cm looked
 // 8.5 cm wide; objects at 19-20 cm looked 10.8 and 13.9 cm wide, and one of them was a box much bigger
-// than a cube. The first rule (subtract the beam's widening, 2 x distance x 0.25) stopped at both.
-// So far away a box can look as narrow as a cube, and a cube must also be NEAR to count: cubes sit in the
-// middle of the deposit, 20 cm from the line = ~11.5 cm from the sensor (measured), and the arm cannot
-// reach much farther. TBD: set SCAN_CUBE_MAX_DIST_CM from the arm's real reach once it is measured.
+// than a cube. The first rule (subtract the beam's widening, 2 x distance x 0.25 = 10 cm at 20 cm) stopped
+// at both. A cube can be anywhere in the deposit, up to ~20 cm from the sensor (Munad, 9 Dec), so the
+// widest a cube may look grows with distance, more gently: 11.0 cm at 12 cm, 12.5 cm at 20 cm. Taken
+// from the 9 Dec runs with the 10.8 cm object as a cube and the 13.9 cm one as the box: TBD, check with
+// a cube and the box at 20 cm.
 constexpr uint16_t SCAN_PERIOD_MS        = 50;     // desk test 4's rate; ~1.05 cm apart at PWM 140
 constexpr float    SCAN_MIN_VALID_CM     = 3.0f;   // plan: shorter readings are not trusted
 constexpr float    SCAN_MAX_CM           = 25.0f;  // farther: not in the deposit (room, other robot's side)
@@ -63,9 +64,11 @@ constexpr uint8_t  SCAN_START_GAPS       = 1;      // ...with 1 miss allowed bet
                                                    //    came back only every other reading)
 constexpr uint8_t  SCAN_END_MISSES       = 3;      // plan: and ends after 3 misses in a row
 constexpr float    SCAN_NOISE_MAX_CM     = 4.0f;   // width seen below this: stray echoes (cube: 6-9)
-constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // width seen up to this: CUBE (cube 6-9; not cubes 13.8)
+constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // width seen up to this at 12 cm: CUBE (cube 8.5; box 13.8)
+constexpr float    SCAN_CUBE_REF_CM      = 12.0f;  // the distance SCAN_CUBE_MAX_CM is for
+constexpr float    SCAN_CUBE_GROW_PER_CM = 0.19f;  // cube limit +0.19 cm per cm farther: 12.5 cm at 20 cm
 constexpr float    SCAN_ROBOT_MIN_CM     = 18.0f;  // from this: ROBOT (16 cm ruler: 23); between: OBSTACLE
-constexpr float    SCAN_CUBE_MAX_DIST_CM = 15.0f;  // farther: FAR, never a cube (cube 11.5-12; box ~20)
+constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube (cubes up to ~20 cm away)
 
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board

@@ -493,6 +493,8 @@ scan::Params scanParams() {
     p.endMisses     = cfg::SCAN_END_MISSES;
     p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
     p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
+    p.cubeRefCm     = cfg::SCAN_CUBE_REF_CM;
+    p.cubeGrowPerCm = cfg::SCAN_CUBE_GROW_PER_CM;
     p.robotMinCm    = cfg::SCAN_ROBOT_MIN_CM;
     p.cubeMaxDistCm = cfg::SCAN_CUBE_MAX_DIST_CM;
     return p;
@@ -542,7 +544,9 @@ void printObject(uint32_t now, const scan::Object& o) {
     out.print(o.readings);
     out.print(F(" readings) at "));
     out.print(o.dist, 1);
-    out.print(F(" cm"));
+    out.print(F(" cm (a cube there looks at most "));
+    out.print(scan::cubeMaxAt(scanner.params(), o.dist), 1);
+    out.print(F(" cm wide)"));
 }
 
 // Following has ended: an object still in view is reported as it was.
@@ -594,7 +598,7 @@ bool updateScan(uint32_t now) {
             out.println(F(" -> robot-sized, not a cube, following on"));
             return false;
         case scan::Kind::Far:
-            out.println(F(" -> too far away for a cube the arm can reach, following on"));
+            out.println(F(" -> farther than any cube in a deposit, following on"));
             return false;
     }
     return false;
@@ -674,10 +678,14 @@ void startFollow(uint32_t now) {
         out.print('-');
         out.print(cfg::SCAN_MAX_CM, 0);
         out.print(F(" cm; stops at a cube: up to "));
-        out.print(cfg::SCAN_CUBE_MAX_CM, 0);
-        out.print(F(" cm wide, up to "));
+        out.print(cfg::SCAN_CUBE_MAX_CM, 1);
+        out.print(F(" cm wide at "));
+        out.print(cfg::SCAN_CUBE_REF_CM, 0);
+        out.print(F(" cm away, "));
+        out.print(cfg::SCAN_CUBE_MAX_CM + cfg::SCAN_CUBE_GROW_PER_CM * (20.0f - cfg::SCAN_CUBE_REF_CM), 1);
+        out.print(F(" at 20 cm; nothing past "));
         out.print(cfg::SCAN_CUBE_MAX_DIST_CM, 0);
-        out.print(F(" cm away)"));
+        out.print(F(" cm)"));
     } else {
         out.print(F(", cube scan OFF"));
     }

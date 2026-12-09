@@ -91,23 +91,45 @@ void test_9dec_cube_is_a_cube() {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 11.5f, f.last.dist);
 }
 
-// 9 Dec: the box ~20 cm away, 13.9 cm wide on the robot. The first rule (width minus the beam's
-// widening, 2 x 19.7 x 0.25) called it a 4 cm cube and stopped. Now it is too far for a cube.
+// 9 Dec: the box ~20 cm away, 13.9 cm wide on the robot (14.3 here). The first rule (width minus
+// the beam's widening, 2 x 19.7 x 0.25) called it a 4 cm cube and stopped. A cube there looks at
+// most 12.5 cm wide: OBSTACLE.
 void test_9dec_box_far_away_is_not_a_cube() {
     Feed f;
     const float box[] = {21.3f, 19.7f, 19.6f, 19.9f, 20.0f, 20.9f, 21.2f, 21.5f, 0,
                          21.0f, 20.4f, 20.1f, 20.2f, 21.1f, 0, 0, 0};
     TEST_ASSERT_EQUAL_INT(1, f.run(box, 17));
-    TEST_ASSERT_TRUE(f.last.kind == Kind::Far);
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Obstacle);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 19.7f, f.last.dist);
 }
 
-// 9 Dec: the other object at ~19 cm, 10.8 cm wide: also too far for a cube.
-void test_9dec_object_at_19cm_is_far() {
+// 9 Dec: the other object at ~19 cm, 10.8 cm wide (11.0 here), taken as a cube deep in the
+// deposit: a cube there may look up to 12.3 cm wide. CUBE.
+void test_9dec_cube_at_19cm_is_a_cube() {
     Feed f;
     const float obj[] = {20.9f, 19.4f, 0, 19.6f, 18.8f, 18.8f, 19.0f, 19.5f, 20.7f, 21.6f, 22.9f, 0, 0, 0};
     TEST_ASSERT_EQUAL_INT(1, f.run(obj, 14));
-    TEST_ASSERT_TRUE(f.last.kind == Kind::Far);
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 18.8f, f.last.dist);
+}
+
+// The widest a cube may look: 11.0 cm at 12 cm, 12.5 cm at 20 cm.
+void test_cube_limit_grows_with_distance() {
+    const Params p;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 11.0f, cubeMaxAt(p, 12.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.52f, cubeMaxAt(p, 20.0f));
+    // A 12.1 cm echo: too wide for a cube at 12 cm, fine at 20 cm.
+    float at12[12], at20[12];
+    for (float& v : at12) v = 12.0f;
+    for (float& v : at20) v = 20.0f;
+    Feed a;
+    a.run(at12, 12);
+    a.misses(3);
+    TEST_ASSERT_TRUE(a.last.kind == Kind::Obstacle);
+    Feed b;
+    b.run(at20, 12);
+    b.misses(3);
+    TEST_ASSERT_TRUE(b.last.kind == Kind::Cube);
 }
 
 // 9 Dec: something 12-15 cm away, 14 readings in a row, 13.8 cm wide: not a cube.
@@ -119,18 +141,18 @@ void test_9dec_wide_object_near_is_an_obstacle() {
     TEST_ASSERT_TRUE(f.last.kind == Kind::Obstacle);
 }
 
-// The same cube-sized echo is a CUBE up to cubeMaxDistCm (15 cm) and FAR beyond.
+// The same cube-sized echo is a CUBE up to cubeMaxDistCm (22 cm) and FAR beyond.
 void test_cube_sized_echo_counts_only_when_near() {
     Feed a;
     float near[8];
-    for (float& v : near) v = 15.0f;
+    for (float& v : near) v = 22.0f;
     a.run(near, 8);
     a.misses(3);
     TEST_ASSERT_TRUE(a.last.kind == Kind::Cube);
 
     Feed b;
     float far[8];
-    for (float& v : far) v = 16.0f;
+    for (float& v : far) v = 23.0f;
     b.run(far, 8);
     b.misses(3);
     TEST_ASSERT_TRUE(b.last.kind == Kind::Far);
@@ -263,7 +285,8 @@ int main() {
     RUN_TEST(test_middle_width_is_an_obstacle);
     RUN_TEST(test_9dec_cube_is_a_cube);
     RUN_TEST(test_9dec_box_far_away_is_not_a_cube);
-    RUN_TEST(test_9dec_object_at_19cm_is_far);
+    RUN_TEST(test_9dec_cube_at_19cm_is_a_cube);
+    RUN_TEST(test_cube_limit_grows_with_distance);
     RUN_TEST(test_9dec_wide_object_near_is_an_obstacle);
     RUN_TEST(test_cube_sized_echo_counts_only_when_near);
     RUN_TEST(test_too_wide_close_by_is_not_a_cube);
