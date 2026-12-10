@@ -268,11 +268,16 @@ constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the ja
 // every pick opened them for 3 s even when they were open already, pushing them past fully open.
 // At start-up the jaws are taken as fully OPEN.
 constexpr uint16_t GRIP_TRAVEL_MS   = 2700;
-// The pick closes the jaws this long, from fully open, on the cube. A GUESS (6 pushes of 300 ms) until
-// counted: from fully open, with a cube between the jaws, the number of 4 pushes until they hold it
-// firmly. Too long = the motor pushes on the cube for the rest and the count says "more closed" than
-// the jaws are, so the next opening goes past fully open by the difference.
-constexpr uint16_t GRIP_ON_CUBE_MS  = 1800;
+// The pick closes the jaws this long, from fully open, on the cube. 10 Dec (logs/device-monitor-
+// 261210-154552.log): 1.8 s closed on the cube but did not hold it (Munad: "needs to close more").
+// Now the whole travel: the jaws stop on the cube and the motor squeezes it for the rest.
+constexpr uint16_t GRIP_ON_CUBE_MS  = GRIP_TRAVEL_MS;
+// After closing on a cube, the count is set to where the jaws TOUCH it (not the whole close time: the
+// rest was squeezing, the jaws did not move), so the next opening stops at fully open, never past.
+// Not counted yet; 1.8 s did not hold the cube, so they touch at 1.8 s or later: 1.8 s is on the safe
+// side (the next opening may stop a little short of fully open, never past it). To count it: from fully
+// open, with a cube between the jaws, the number of 4 pushes (0.3 s) until they touch it.
+constexpr uint16_t GRIP_TOUCH_CUBE_MS = 1800;
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------

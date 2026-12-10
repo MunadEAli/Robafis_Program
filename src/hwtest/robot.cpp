@@ -1610,6 +1610,8 @@ void updatePick(uint32_t now) {
                 break;
             case pick::Phase::Retract:
                 if (picker.why() == pick::Why::None) {
+                    // The jaws stopped on the cube and squeezed it: count them where they touch it.
+                    if (gripShutMs > cfg::GRIP_TOUCH_CUBE_MS) gripShutMs = cfg::GRIP_TOUCH_CUBE_MS;
                     out.println(F("# pick: jaws closed, arm IN"));
                 } else {
                     out.print(F("# pick: "));
