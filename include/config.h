@@ -142,6 +142,16 @@ constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instea
 // The sensor face must be this far from the cube face, and this high above the card (a mechanical requirement).
 constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
 constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
+// Cube colours (hw_robot's pick, src/core/color_id.h). Fingerprint = r, g, b = R/C, G/C, B/C (the colour
+// without the brightness), from the 30 Nov sweep above: the cubes at 1 cm, gain x1, LEDs on, and NONE =
+// nothing in front (room light). A reading is a cube when its nearest fingerprint is a cube's and it is
+// within COLOR_MAX_DIST of it. With these, yellow shows from ~2 cm, blue and red from ~1.5 cm, nothing at 3 cm.
+constexpr float    COLOR_REF_YELLOW[3] = { 7.10f, 9.86f,  1.23f};
+constexpr float    COLOR_REF_BLUE[3]   = { 2.88f, 8.93f, 10.99f};
+constexpr float    COLOR_REF_RED[3]    = {12.98f, 2.85f,  1.43f};
+constexpr float    COLOR_REF_NONE[3]   = { 5.89f, 8.06f,  2.98f};
+constexpr float    COLOR_MAX_DIST      = 3.0f;
+constexpr uint16_t COLOR_MIN_C         = 20;     // darker than this (LEDs off, sensor covered): none
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
 // 9 Dec 2026 (Munad): moved from port 6 to port 5, where it did NOT answer (port 5 has no I2C wires).
@@ -244,6 +254,27 @@ constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the ja
 // longer, so it always gets there; on a cube the motor pushes against it for the rest of the time.
 constexpr uint16_t GRIP_FULL_MS     = 3000;
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
+
+// ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------
+// Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor sees a cube colour (stop,
+// look again still), then PICK_EXTRA more pulses (the sensor is a little ahead of the jaws' middle),
+// jaws CLOSE, arm IN, and line following again.
+constexpr bool     PICK_DEFAULT        = true;   // P switches it
+constexpr uint8_t  PICK_REACH_PWM      = 100;    // arm OUT while looking: ~150 pulses/s (9 Dec), slow so it stops in time
+constexpr uint16_t PICK_CONFIRM_MS     = 350;    // stopped at the first sight: the first reading after this decides
+constexpr uint16_t PICK_STUCK_MS       = 400;    // arm going OUT, no encoder pulse this long: stuck
+constexpr uint16_t PICK_PHASE_MAX_MS   = 8000;   // the whole stroke takes ~6 s at PWM 100
+constexpr int16_t  PICK_LIMIT_MARGIN   = 10;     // the pick stops this far inside the OUT limit (the guard in loop() cuts there)
+constexpr int16_t  PICK_LOOK_FROM_PULSES = 60;   // ~1 cm: closer in, the sensor may see the robot's own blue parts
+// After the cube is seen: how much farther the arm goes. Not measured yet: X cycles the choices.
+// ~56 pulses per cm = 840 pulses for the 15 cm design stroke (robot_design.h): a GUESS until the ruler test.
+constexpr float    PICK_PULSES_PER_CM_GUESS = 56.0f;
+constexpr uint8_t  PICK_EXTRA_CHOICES  = 4;
+constexpr int16_t  PICK_EXTRA_PULSES[PICK_EXTRA_CHOICES] = {40, 85, 130, 175};
+constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 85 pulses, ~1.5 cm
+constexpr int16_t  PICK_BACK_IN_PULSES = 40;     // the arm stopped coming IN farther out than this: warn
+constexpr uint16_t PICK_PERIOD_MS      = 10;
+constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
 
 // ---------- Wheels desk test (hw_wheels) ----------
 // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
