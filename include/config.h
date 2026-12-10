@@ -220,11 +220,13 @@ constexpr int8_t   ARM_OUT_SIGN     = 1;
 constexpr int16_t  ARM_OUT_MAX_PULSES    = 840;   // OUT limit from the inner end (~850 measured, a little inside)
 constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
 // 10 Dec (Munad): driving the arm INTO its inner end (homing on it, retracting until it stalls) damages
-// the hardware. So it never does: the arm is put fully IN by hand, and that is 0 (at start-up, or key 9
-// "it is in now"). Every IN move (e, the pick) stops ARM_IN_STOP_PULSES before it, by the encoder.
-// If 0 is not really the inner end, the OUT limit is off by as much: put the arm fully in first.
+// the hardware. So nothing homes on it: 0 = the arm at start-up or at key 9 ("it is in now"), and 0
+// moves along whenever the arm goes farther in. The pick stops ARM_IN_STOP_PULSES (+ margin) before
+// 0. The e key is NOT cut (Munad, 10 Dec: the arm cannot be pushed in by hand), so it is up to the
+// person pressing it. If 0 is not really the inner end, the OUT limit is off by as much: bring the
+// arm fully in first.
 constexpr uint8_t  ARM_IN_PWM            = 100;   // IN moves, e and the pick (it moved at 100 on 9 Dec)
-constexpr int16_t  ARM_IN_STOP_PULSES    = 20;    // IN moves are cut this far out (it rolls on 2-3 pulses)
+constexpr int16_t  ARM_IN_STOP_PULSES    = 20;    // the pick's IN moves are cut this far out (it rolls on 2-3 pulses)
 // Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
 // (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
 // B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
