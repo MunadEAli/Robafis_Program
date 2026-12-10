@@ -200,7 +200,10 @@ constexpr char     DC_OUT_NAME[DC_OUT_COUNT][3] = {"4A", "4B", "3A", "2A", "1A"}
 constexpr uint8_t  DC_OUT_DIR1[DC_OUT_COUNT]    = {57, 59, 47, 40, 33};
 constexpr uint8_t  DC_OUT_DIR2[DC_OUT_COUNT]    = {56, 58, 48, 41, 32};
 constexpr uint8_t  DC_OUT_PWM[DC_OUT_COUNT]     = { 4,  5,  6,  7, 11};
-constexpr uint8_t  GRIP_DC_OUT      = 0;      // index in the table above: not known yet, key 6 finds it
+// 10 Dec (Munad, driver module now in slot 4): the first push of logs/device-monitor-261210-142909.log,
+// +PWM on 4B, opened the jaws a little. So: output 4B, and +PWM = OPEN.
+constexpr uint8_t  GRIP_DC_OUT      = 1;      // index in the table above: 4B
+constexpr int8_t   GRIP_CLOSE_SIGN  = -1;     // -PWM closes the jaws
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
 // 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
 // wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
