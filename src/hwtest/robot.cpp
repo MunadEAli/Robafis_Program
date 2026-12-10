@@ -41,8 +41,8 @@
 //   is numbered (#1, #2...) so a ruler result can be given for each.
 // Pick (src/core/pick.h, src/core/color_id.h): P on/off = after each cube line-up; 0 = pick NOW from
 //   where the robot stands. Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor
-//   sees a cube colour (it stops and looks again, still), X more pulses out (the sensor is a little
-//   ahead of the jaws' middle; X cycles 40/85/130/175), jaws CLOSE, arm IN, then line following again
+//   sees a cube colour (it stops and looks again, still), 3 cm more out (the sensor is ~3 cm ahead of
+//   the jaws' middle; X cycles 2/3/4/5 cm), jaws CLOSE, arm IN, then line following again
 //   (after a cube stop). While it holds a cube, line following goes past other cubes.
 //   C = colour sensor live on/off.
 //
@@ -1334,6 +1334,17 @@ colorid::Colour readColour(uint32_t now) {
 // ---------- Pick a cube (0 now, P after each cube line-up, src/core/pick.h) ----------
 bool        pickFollow      = false;   // this pick began after a cube stop: follow the line on after it
 uint8_t     extraIdx        = cfg::PICK_EXTRA_DEFAULT;
+
+long extraPulses() {   // cfg::PICK_EXTRA_CM in arm encoder pulses (the pulses per cm are a guess)
+    return static_cast<long>(cfg::PICK_EXTRA_CM[extraIdx] * cfg::PICK_PULSES_PER_CM_GUESS + 0.5f);
+}
+
+void printExtra() {   // "3.0 cm (168 pulses)"
+    out.print(cfg::PICK_EXTRA_CM[extraIdx], 1);
+    out.print(F(" cm ("));
+    out.print(extraPulses());
+    out.print(F(" pulses)"));
+}
 uint32_t    pickStartMs     = 0;
 uint32_t    lastPickMs      = 0;
 uint32_t    lastPickPrintMs = 0;
@@ -1349,7 +1360,7 @@ pick::Params pickParams() {
     p.openMs      = cfg::GRIP_FULL_MS;
     p.closeMs     = cfg::GRIP_FULL_MS;
     p.maxPulses   = cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES - cfg::PICK_LIMIT_MARGIN;
-    p.extraPulses = cfg::PICK_EXTRA_PULSES[extraIdx];
+    p.extraPulses = extraPulses();
     p.lookFromPulses = cfg::PICK_LOOK_FROM_PULSES;
     p.stallMs     = cfg::ARM_HOME_STALL_MS;
     p.stuckMs     = cfg::PICK_STUCK_MS;
@@ -1426,8 +1437,8 @@ bool startPick(uint32_t now, bool follow) {
     out.print(F("# pick: arm IN to its inner end + jaws OPEN, then arm OUT at PWM "));
     out.print(cfg::PICK_REACH_PWM);
     out.print(F(" until the colour sensor sees a cube, "));
-    out.print(cfg::PICK_EXTRA_PULSES[extraIdx]);
-    out.print(F(" pulses more (X changes it), jaws CLOSE, arm IN"));
+    printExtra();
+    out.print(F(" more (X changes it), jaws CLOSE, arm IN"));
     out.println(follow ? F(", then line following again. s or space stops") : F(". s or space stops"));
     out.println(F("# P,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)"));
     out.println(F("# C,t,R,G,B,clear,r,g,b,colour,distance to its fingerprint,arm pulses"));
@@ -1587,7 +1598,7 @@ void printHelp() {
     out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
     out.println(F("# y straighten after the line-up on/off (turns back to the line's direction, then checks)"));
     out.println(F("# P pick after the line-up on/off (arm out until the colour sensor sees the cube, a little more,"));
-    out.println(F("#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it, C colour live"));
+    out.println(F("#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it 2/3/4/5 cm, C colour live"));
     out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
@@ -1819,10 +1830,8 @@ bool handle(char c, uint32_t now) {
         case 'X':
             extraIdx = (extraIdx + 1) % cfg::PICK_EXTRA_CHOICES;
             out.print(F("# pick: after seeing the cube the arm goes "));
-            out.print(cfg::PICK_EXTRA_PULSES[extraIdx]);
-            out.print(F(" pulses more (~"));
-            out.print(cfg::PICK_EXTRA_PULSES[extraIdx] / cfg::PICK_PULSES_PER_CM_GUESS, 1);
-            out.print(F(" cm, a guess: arm not measured yet). Next pick"));
+            printExtra();
+            out.print(F(" more (cm from a guessed pulses per cm: arm not measured yet). Next pick"));
             desk::endReply(now);
             return true;
         case 'C':
@@ -1944,8 +1953,8 @@ void setup() {
     out.println(straightenOn ? F("# straighten after the line-up ON (y switches it)")
                              : F("# straighten after the line-up OFF (y switches it)"));
     out.print(pickOn ? F("# pick after the line-up ON (P switches it), ") : F("# pick after the line-up OFF (P switches it), "));
-    out.print(cfg::PICK_EXTRA_PULSES[extraIdx]);
-    out.println(F(" pulses more after the colour sensor sees the cube (X)"));
+    printExtra();
+    out.println(F(" more after the colour sensor sees the cube (X)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();

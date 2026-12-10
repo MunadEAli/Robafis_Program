@@ -257,7 +257,7 @@ constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while someth
 
 // ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------
 // Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor sees a cube colour (stop,
-// look again still), then PICK_EXTRA more pulses (the sensor is a little ahead of the jaws' middle),
+// look again still), then PICK_EXTRA_CM farther (the sensor is ahead of the jaws' middle),
 // jaws CLOSE, arm IN, and line following again.
 constexpr bool     PICK_DEFAULT        = true;   // P switches it
 constexpr uint8_t  PICK_REACH_PWM      = 100;    // arm OUT while looking: ~150 pulses/s (9 Dec), slow so it stops in time
@@ -266,12 +266,14 @@ constexpr uint16_t PICK_STUCK_MS       = 400;    // arm going OUT, no encoder pu
 constexpr uint16_t PICK_PHASE_MAX_MS   = 8000;   // the whole stroke takes ~6 s at PWM 100
 constexpr int16_t  PICK_LIMIT_MARGIN   = 10;     // the pick stops this far inside the OUT limit (the guard in loop() cuts there)
 constexpr int16_t  PICK_LOOK_FROM_PULSES = 60;   // ~1 cm: closer in, the sensor may see the robot's own blue parts
-// After the cube is seen: how much farther the arm goes. Not measured yet: X cycles the choices.
-// ~56 pulses per cm = 840 pulses for the 15 cm design stroke (robot_design.h): a GUESS until the ruler test.
+// After the cube is seen: how much farther the arm goes. The colour sensor is ~3 cm ahead of the jaws'
+// middle, along the arm (Munad, 10 Dec), so 3 cm. X cycles the choices to tune it on the robot.
+// cm -> pulses: ~56 pulses per cm = 840 pulses for the 15 cm design stroke (robot_design.h). A GUESS
+// until the arm's travel is measured with a ruler (then 3 cm here is really 3 cm).
 constexpr float    PICK_PULSES_PER_CM_GUESS = 56.0f;
 constexpr uint8_t  PICK_EXTRA_CHOICES  = 4;
-constexpr int16_t  PICK_EXTRA_PULSES[PICK_EXTRA_CHOICES] = {40, 85, 130, 175};
-constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 85 pulses, ~1.5 cm
+constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.0f, 3.0f, 4.0f, 5.0f};
+constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 3 cm: the sensor-to-jaws distance
 constexpr int16_t  PICK_BACK_IN_PULSES = 40;     // the arm stopped coming IN farther out than this: warn
 constexpr uint16_t PICK_PERIOD_MS      = 10;
 constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
