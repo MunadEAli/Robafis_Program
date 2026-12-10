@@ -216,22 +216,15 @@ constexpr int8_t   ARM_OUT_SIGN     = 1;
 // Arm travel (Munad, 10 Dec, logs/device-monitor-261210-143219.log): the INNER end is a hard stop
 // (the 7th e push moved only 34 pulses: stalled there). From it, 8 pushes of 3 reach the OUT limit,
 // which the arm must never pass (no hard stop there): encoder -565 -> ~+290 = ~850 pulses (8 pushes
-// of 99-109, plus a few pulses of roll after each). The arm homes on the inner end (hw_robot key 9:
-// in slowly until it stalls = 0), and an OUT move is cut when it reaches the limit.
+// of 99-109, plus a few pulses of roll after each). An OUT move is cut when it reaches the limit.
 constexpr int16_t  ARM_OUT_MAX_PULSES    = 840;   // OUT limit from the inner end (~850 measured, a little inside)
 constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
-constexpr uint8_t  ARM_HOME_PWM          = 100;   // gentle: it ends against the stop (it moved at 100 on 9 Dec)
-constexpr uint16_t ARM_HOME_STALL_MS     = 150;   // no encoder pulse (< 2) for this long: at the inner end
-constexpr uint16_t ARM_HOME_MAX_MS       = 7000;  // the whole stroke takes ~4-5 s at PWM 100
-// The arm must MOVE before a stop counts as its inner end. 10 Dec (logs/device-monitor-261210-153636.log):
-// the arm, left fully out, did not move at all for 0.15 s and that was taken as "home", far out.
-// Now, if it has not moved at all, it pushes harder after ARM_HOME_BOOST_AFTER_MS; still not moved after
-// ARM_HOME_BREAK_MS: the pick gives up (key 9, by hand, then takes it as home with a warning).
-constexpr uint8_t  ARM_HOME_BOOST_PWM      = 150;
-constexpr uint16_t ARM_HOME_BOOST_AFTER_MS = 300;
-constexpr uint16_t ARM_HOME_BREAK_MS       = 1000;
-constexpr int16_t  ARM_NEAR_HOME_PULSES    = 40;  // within this of the inner end: "home" (a stop there is
-                                                  // trusted; an arm coming back farther out is reported)
+// 10 Dec (Munad): driving the arm INTO its inner end (homing on it, retracting until it stalls) damages
+// the hardware. So it never does: the arm is put fully IN by hand, and that is 0 (at start-up, or key 9
+// "it is in now"). Every IN move (e, the pick) stops ARM_IN_STOP_PULSES before it, by the encoder.
+// If 0 is not really the inner end, the OUT limit is off by as much: put the arm fully in first.
+constexpr uint8_t  ARM_IN_PWM            = 100;   // IN moves, e and the pick (it moved at 100 on 9 Dec)
+constexpr int16_t  ARM_IN_STOP_PULSES    = 20;    // IN moves are cut this far out (it rolls on 2-3 pulses)
 // Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
 // (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
 // B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
