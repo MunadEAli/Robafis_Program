@@ -209,6 +209,15 @@ constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: i
 constexpr uint8_t  ARM_HOME_PWM          = 100;   // gentle: it ends against the stop (it moved at 100 on 9 Dec)
 constexpr uint16_t ARM_HOME_STALL_MS     = 150;   // no encoder pulse (< 2) for this long: at the inner end
 constexpr uint16_t ARM_HOME_MAX_MS       = 7000;  // the whole stroke takes ~4-5 s at PWM 100
+// The arm must MOVE before a stop counts as its inner end. 10 Dec (logs/device-monitor-261210-153636.log):
+// the arm, left fully out, did not move at all for 0.15 s and that was taken as "home", far out.
+// Now, if it has not moved at all, it pushes harder after ARM_HOME_BOOST_AFTER_MS; still not moved after
+// ARM_HOME_BREAK_MS: the pick gives up (key 9, by hand, then takes it as home with a warning).
+constexpr uint8_t  ARM_HOME_BOOST_PWM      = 150;
+constexpr uint16_t ARM_HOME_BOOST_AFTER_MS = 300;
+constexpr uint16_t ARM_HOME_BREAK_MS       = 1000;
+constexpr int16_t  ARM_NEAR_HOME_PULSES    = 40;  // within this of the inner end: "home" (a stop there is
+                                                  // trusted; an arm coming back farther out is reported)
 // Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
 // (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
 // B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
@@ -253,9 +262,17 @@ constexpr uint8_t  HW_ARM_PWM       = 120;
 constexpr uint8_t  HW_GRIP_PWM      = 120;
 constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the jaws may close on something
 // Fully open -> fully closed took 9 pushes of 300 ms at PWM 120 (Munad, 10 Dec,
-// logs/device-monitor-261210-143219.log) = 2.7 s. One-key full close / open (hw_robot 7 / 8): a bit
-// longer, so it always gets there; on a cube the motor pushes against it for the rest of the time.
-constexpr uint16_t GRIP_FULL_MS     = 3000;
+// logs/device-monitor-261210-143219.log) = 2.7 s. The jaws have no sensor, so hw_robot COUNTS how far
+// they are closed (ms closing minus ms opening: 0 = fully open ... GRIP_TRAVEL_MS = fully closed) and
+// 8 and the pick never open them more than that. Why: on 10 Dec (logs/device-monitor-261210-153636.log)
+// every pick opened them for 3 s even when they were open already, pushing them past fully open.
+// At start-up the jaws are taken as fully OPEN.
+constexpr uint16_t GRIP_TRAVEL_MS   = 2700;
+// The pick closes the jaws this long, from fully open, on the cube. A GUESS (6 pushes of 300 ms) until
+// counted: from fully open, with a cube between the jaws, the number of 4 pushes until they hold it
+// firmly. Too long = the motor pushes on the cube for the rest and the count says "more closed" than
+// the jaws are, so the next opening goes past fully open by the difference.
+constexpr uint16_t GRIP_ON_CUBE_MS  = 1800;
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------
@@ -277,7 +294,6 @@ constexpr float    PICK_PULSES_PER_CM_GUESS = 56.0f;
 constexpr uint8_t  PICK_EXTRA_CHOICES  = 4;
 constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.0f, 3.0f, 4.0f, 5.0f};
 constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 3 cm: the sensor-to-jaws distance
-constexpr int16_t  PICK_BACK_IN_PULSES = 40;     // the arm stopped coming IN farther out than this: warn
 constexpr uint16_t PICK_PERIOD_MS      = 10;
 constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
 

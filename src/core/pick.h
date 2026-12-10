@@ -5,8 +5,13 @@
 //
 // The arm is a rack on an encoder motor. Its INNER end is a hard stop; its OUT end is NOT, so the arm
 // never goes past maxPulses from the inner end. The colour sensor rides on the gripper, a little ahead
-// of the jaws' middle, and sees a cube from ~1.5-2 cm. The jaws have no sensor: they are timed.
-//   PREP     arm IN until it stops at its inner end (that is 0 from then on), jaws OPEN, together
+// of the jaws' middle, and sees a cube from ~1.5-2 cm. The jaws have no sensor: they are timed, and
+// the caller counts how far they are closed, so they are opened only by that much (never past open).
+//   PREP     arm IN until it stops at its inner end (that is 0 from then on), jaws OPEN, together.
+//            The arm must MOVE before a stop counts as the inner end: an arm that does not move at all
+//            (battery off, jammed far out) would otherwise be taken as "home" wherever it is. If it
+//            does not move, it pushes harder (homeBoostPwm) up to homeBreakMs, then gives up (NoMove),
+//            unless the caller knows it is already at the inner end (knownHome).
 //   REACH    arm OUT slowly; each colour reading is passed in with colour(). Readings closer in than
 //            lookFromPulses are ignored: there the sensor may see the robot's own (blue) parts
 //   CONFIRM  a cube colour: arm stopped; after confirmMs (no blur from moving) the next reading
@@ -25,14 +30,16 @@
 namespace pick {
 
 enum class Phase : uint8_t { Idle, Prep, Reach, Confirm, Extra, Close, Retract, Done, Failed };
-enum class Why : uint8_t { None, NoCube, Stuck, NoHome, Timeout, Stopped };
+enum class Why : uint8_t { None, NoCube, Stuck, NoHome, NoMove, Timeout, Stopped };
 
 struct Params {
     int16_t  reachPwm    = 100;    // arm OUT (reach, extra)
     int16_t  homePwm     = 100;    // arm IN (prep, retract): gentle, it ends against the stop
+    int16_t  homeBoostPwm = 150;   // PREP, the arm has not moved at all yet: push harder...
+    uint16_t homeBoostAfterMs = 300;   // ...after this long
+    uint16_t homeBreakMs = 1000;   // not moved at all after this long: NoMove (unless knownHome)
     int16_t  gripPwm     = 120;
-    uint16_t openMs      = 3000;   // jaws fully open
-    uint16_t closeMs     = 3000;   // jaws fully closed (on a cube: pushing on it for the rest)
+    uint16_t closeMs     = 1800;   // jaws closing on the cube (open -> holding it)
     long     maxPulses   = 830;    // never farther out than this from the inner end
     long     extraPulses = 85;     // after the cube is seen
     long     lookFromPulses = 60;  // colour readings closer in than this are ignored
@@ -54,8 +61,9 @@ public:
     void          setParams(const Params& p) { p_ = p; }
     const Params& params() const { return p_; }
 
-    // open = false: the jaws are known to be open already, don't open them again.
-    void start(long pos, uint32_t now, bool open = true) {
+    // openMs: how long to open the jaws (how far they are closed now; 0 = already open).
+    // knownHome: the caller knows the arm is at its inner end (then not moving there is fine).
+    void start(long pos, uint32_t now, uint16_t openMs, bool knownHome) {
         why_      = Why::None;
         seen_     = colorid::Colour::None;
         first_    = colorid::Colour::None;
@@ -64,8 +72,10 @@ public:
         endAt_    = 0;
         glimpses_ = 0;
         homed_    = false;
+        moved_    = false;
         short_    = false;
-        open_     = open;
+        openMs_   = openMs;
+        knownHome_ = knownHome;
         zero_     = pos;
         lastPos_  = pos;
         enter(Phase::Prep, now);
@@ -83,6 +93,7 @@ public:
         if (pos - lastPos_ >= p_.movedPulses || lastPos_ - pos >= p_.movedPulses) {
             lastPos_    = pos;
             lastMoveMs_ = now;
+            moved_      = true;
         }
         pos_ = pos;
         step(now);
@@ -121,6 +132,7 @@ public:
     colorid::Colour first() const { return first_; }      // the last first-sight colour
     long            seenAt() const { return seenAt_; }    // arm position where it was confirmed
     long            target() const { return target_; }    // where EXTRA goes
+    bool            capped() const { return target_ < seenAt_ + p_.extraPulses; }   // by maxPulses
     long            endAt() const { return endAt_; }      // arm position at the end
     uint8_t         glimpses() const { return glimpses_; }
     bool            extraShort() const { return short_; } // EXTRA got stuck before its target
@@ -148,16 +160,23 @@ private:
         switch (phase_) {
             case Phase::Prep:
                 if (!homed_) {
-                    if (still >= p_.stallMs) {
-                        homed_ = true;
-                        zero_  = pos_;
-                    } else if (inPhase >= p_.phaseMaxMs) {
+                    if (moved_ || knownHome_) {
+                        if (still >= p_.stallMs) {   // moved in, then stopped: the inner end
+                            homed_ = true;
+                            zero_  = pos_;
+                        }
+                    } else if (inPhase >= p_.homeBreakMs) {
+                        why_ = Why::NoMove;   // never moved: where is the arm? Don't move it out blind
+                        finish();
+                        return;
+                    }
+                    if (!homed_ && inPhase >= p_.phaseMaxMs) {
                         why_ = Why::NoHome;   // it never stopped: where is the arm? Don't move it more
                         finish();
                         return;
                     }
                 }
-                if (homed_ && (!open_ || inPhase >= p_.openMs)) enter(Phase::Reach, now);
+                if (homed_ && inPhase >= openMs_) enter(Phase::Reach, now);
                 break;
             case Phase::Reach:
                 if (arm() >= p_.maxPulses)       fail(Why::NoCube, now);
@@ -194,10 +213,12 @@ private:
     Out output(uint32_t now) const {
         Out o;
         switch (phase_) {
-            case Phase::Prep:
-                o.arm  = homed_ ? 0 : -p_.homePwm;
-                o.grip = (open_ && now - phaseMs_ < p_.openMs) ? -p_.gripPwm : 0;
+            case Phase::Prep: {
+                const bool boost = !moved_ && !knownHome_ && now - phaseMs_ >= p_.homeBoostAfterMs;
+                o.arm  = homed_ ? 0 : -(boost ? p_.homeBoostPwm : p_.homePwm);
+                o.grip = now - phaseMs_ < openMs_ ? -p_.gripPwm : 0;
                 break;
+            }
             case Phase::Reach:
             case Phase::Extra:   o.arm  = p_.reachPwm; break;
             case Phase::Close:   o.grip = p_.gripPwm;  break;
@@ -217,12 +238,14 @@ private:
     long            pos_        = 0;
     long            lastPos_    = 0;
     long            zero_       = 0;
+    uint16_t        openMs_     = 0;
     long            seenAt_     = 0;
     long            target_     = 0;
     long            endAt_      = 0;
     uint8_t         glimpses_   = 0;
     bool            homed_      = false;
-    bool            open_       = true;
+    bool            moved_      = false;   // the arm has moved since start()
+    bool            knownHome_  = false;
     bool            short_      = false;
 };
 

@@ -16,7 +16,8 @@
 //   9       arm HOME: in slowly until it stops at its inner end = 0. Needed before 3: OUT moves are
 //           cut at cfg::ARM_OUT_MAX_PULSES from there (the OUT end has no stop)
 //   4 / 5   gripper jaws CLOSE / OPEN (cfg::GRIP_CLOSE_SIGN): 2-wire DC motor on DC output 4B (short push)
-//   7 / 8   gripper CLOSE / OPEN fully (cfg::GRIP_FULL_MS, timed: no encoder)
+//   7 / 8   gripper CLOSE / OPEN fully: by the COUNT of how far they are closed (no sensor), never
+//           past fully open (cfg::GRIP_TRAVEL_MS = open -> closed; taken as fully open at start-up)
 //   6       gripper keys: try the NEXT DC output (4A 4B 3A 2A 1A), with one short + push on it
 //   (arm and gripper: their own PWM, cfg::HW_ARM_PWM / HW_GRIP_PWM, not the a / d / m speed)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
@@ -1129,11 +1130,35 @@ void updateFollow(uint32_t now) {
 // A plain 2-wire DC motor on one of the DC outputs next to the driver slots (which one: key 6 tries
 // them in turn). No encoder: each push is timed, cfg::HW_GRIP_MS. Pins driven directly (see
 // cfg::DC_OUT_* in config.h for why not Makeblock's DC motor class).
-uint8_t  gripOut    = cfg::GRIP_DC_OUT;
-int16_t  gripPwmNow = 0;
-uint32_t gripStopMs = 0;
+// The jaws' position is COUNTED: ms of closing minus ms of opening (0 = fully open, taken so at
+// start-up ... cfg::GRIP_TRAVEL_MS = fully closed). 8 and the pick open only by that much.
+uint8_t  gripOut     = cfg::GRIP_DC_OUT;
+int16_t  gripPwmNow  = 0;
+uint32_t gripStopMs  = 0;
+uint32_t gripSinceMs = 0;
+long     gripShutMs  = 0;   // how far the jaws are closed, ms of closing
+
+bool gripCloses(int16_t p) { return (p > 0) == (cfg::GRIP_CLOSE_SIGN > 0); }
+
+void gripCount() {   // adds the time the jaws have been driven since the last change
+    const uint32_t t = millis();
+    if (gripPwmNow != 0 && gripOut == cfg::GRIP_DC_OUT) {
+        const long d = static_cast<long>(t - gripSinceMs);
+        gripShutMs += gripCloses(gripPwmNow) ? d : -d;
+        if (gripShutMs < 0) gripShutMs = 0;
+        if (gripShutMs > cfg::GRIP_TRAVEL_MS) gripShutMs = cfg::GRIP_TRAVEL_MS;
+    }
+    gripSinceMs = t;
+}
+
+void printJaws() {   // "jaws ~45 % closed (by the count)"
+    out.print(F("jaws ~"));
+    out.print(gripShutMs * 100L / cfg::GRIP_TRAVEL_MS);
+    out.print(F(" % closed (by the count)"));
+}
 
 void gripRun(int16_t p) {   // + / - = the output's two directions (raw), 0 = off
+    gripCount();
     const uint8_t d1 = cfg::DC_OUT_DIR1[gripOut];
     const uint8_t d2 = cfg::DC_OUT_DIR2[gripOut];
     pinMode(d1, OUTPUT);
@@ -1174,11 +1199,26 @@ void gripStop() {
     if (gripPwmNow != 0) gripRun(0);
 }
 
+// 7 / 8: close or open fully, only by what is left by the count (never past fully open / closed).
+void gripFull(bool close, uint32_t now) {
+    const long ms = close ? cfg::GRIP_TRAVEL_MS - gripShutMs : gripShutMs;
+    if (ms <= 0) {
+        out.print(close ? F("# gripper: counted fully CLOSED already, not closing more")
+                        : F("# gripper: counted fully OPEN already, not opening more (5 opens a bit, if they are not)"));
+        desk::endReply(now);
+        return;
+    }
+    gripPush(close ? cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM : -cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM,
+             static_cast<uint16_t>(ms), now);
+}
+
 void updateGrip(uint32_t now) {
     if (picker.active()) return;   // the pick times the jaws itself
     if (gripPwmNow != 0 && static_cast<int32_t>(now - gripStopMs) >= 0) {
         gripRun(0);
-        out.println(F("# gripper push done"));
+        out.print(F("# gripper push done, "));
+        printJaws();
+        out.println();
     }
 }
 
@@ -1190,6 +1230,7 @@ uint32_t homeStartMs    = 0;
 uint32_t homeLastMoveMs = 0;
 long     homeLastPos    = 0;
 long     homeStartPos   = 0;
+bool     homeMoved      = false;   // the arm has moved since homing began
 
 void startHome(uint32_t now) {
     if (follower.active()) stopFollow(now);
@@ -1201,6 +1242,7 @@ void startHome(uint32_t now) {
     homeLastMoveMs = now;
     homeLastPos    = readPulses(2);
     homeStartPos   = homeLastPos;
+    homeMoved      = false;
     pwm[2] = -cfg::ARM_OUT_SIGN * cfg::ARM_HOME_PWM;
     applyPwm();
     out.print(F("# arm homing: going IN slowly until it stops at its inner end (at most "));
@@ -1215,8 +1257,16 @@ void updateHome(uint32_t now) {
     if (p - homeLastPos >= 2 || homeLastPos - p >= 2) {   // still moving
         homeLastPos    = p;
         homeLastMoveMs = now;
+        homeMoved      = true;
     }
-    const bool stalled = now - homeLastMoveMs >= cfg::ARM_HOME_STALL_MS;
+    if (!homeMoved && now - homeStartMs >= cfg::ARM_HOME_BOOST_AFTER_MS &&
+        pwm[2] != -cfg::ARM_OUT_SIGN * cfg::ARM_HOME_BOOST_PWM) {   // not moved yet: push harder
+        pwm[2] = -cfg::ARM_OUT_SIGN * cfg::ARM_HOME_BOOST_PWM;
+        applyPwm();
+    }
+    // A stop counts once it has moved; if it never moves, only after ARM_HOME_BREAK_MS of pushing.
+    const bool stalled = homeMoved ? now - homeLastMoveMs >= cfg::ARM_HOME_STALL_MS
+                                   : now - homeStartMs >= cfg::ARM_HOME_BREAK_MS;
     const bool timeUp  = now - homeStartMs >= cfg::ARM_HOME_MAX_MS;
     if (!stalled && !timeUp) return;
     pwm[2] = 0;
@@ -1235,9 +1285,9 @@ void updateHome(uint32_t now) {
     out.print(F(" pulses). 3 = out, never past "));
     out.print(cfg::ARM_OUT_MAX_PULSES);
     out.println(F(" pulses"));
-    if (moved < 5) {
-        out.println(F("# (it did not move: it was fully in already, or the battery is off. "
-                      "If the battery was off, press 9 again with it on)"));
+    if (!homeMoved) {
+        out.println(F("# (it did not move at all, even pushed harder: it was fully in already, or the battery "
+                      "is off. If the battery was off, or the arm is not fully in, press 9 again with it on)"));
     }
 }
 
@@ -1356,9 +1406,11 @@ pick::Params pickParams() {
     pick::Params p;
     p.reachPwm    = cfg::PICK_REACH_PWM;
     p.homePwm     = cfg::ARM_HOME_PWM;
+    p.homeBoostPwm     = cfg::ARM_HOME_BOOST_PWM;
+    p.homeBoostAfterMs = cfg::ARM_HOME_BOOST_AFTER_MS;
+    p.homeBreakMs      = cfg::ARM_HOME_BREAK_MS;
     p.gripPwm     = cfg::HW_GRIP_PWM;
-    p.openMs      = cfg::GRIP_FULL_MS;
-    p.closeMs     = cfg::GRIP_FULL_MS;
+    p.closeMs     = cfg::GRIP_ON_CUBE_MS;
     p.maxPulses   = cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES - cfg::PICK_LIMIT_MARGIN;
     p.extraPulses = extraPulses();
     p.lookFromPulses = cfg::PICK_LOOK_FROM_PULSES;
@@ -1389,6 +1441,8 @@ const __FlashStringHelper* pickWhy(pick::Why w) {
         case pick::Why::NoCube:  return F("no cube colour seen all the way out (cube farther away, or not in front of the sensor?)");
         case pick::Why::Stuck:   return F("the arm stopped moving while going out (blocked?)");
         case pick::Why::NoHome:  return F("the arm never stopped going in (no inner end found): not moving it out blind");
+        case pick::Why::NoMove:  return F("the arm did not move at all, even pushed harder (battery off? jammed?), "
+                                          "so where it is is unknown: not moving it out blind. 9 homes it by hand");
         case pick::Why::Timeout: return F("a step took too long");
         case pick::Why::Stopped: return F("stopped by a key");
         case pick::Why::None:    break;
@@ -1423,7 +1477,10 @@ bool startPick(uint32_t now, bool follow) {
     stopAll(now, F("pick starts"));
     homing = false;
     picker.setParams(pickParams());
-    picker.start(armOut(), now);
+    gripCount();   // the count up to now
+    const long armAt     = armPos();
+    const bool knownHome = armHomed && armAt <= cfg::ARM_NEAR_HOME_PULSES && armAt >= -cfg::ARM_NEAR_HOME_PULSES;
+    picker.start(armOut(), now, static_cast<uint16_t>(gripShutMs), knownHome);
     pickFollow      = follow;
     pickStartMs     = now;
     lastPickMs      = now;
@@ -1434,6 +1491,9 @@ bool startPick(uint32_t now, bool follow) {
     closeAt         = 0;
     if (holding) out.println(F("# (the jaws open first: the cube they hold drops)"));
     holding = false;
+    out.print(F("# pick: "));
+    printJaws();
+    out.println(gripShutMs > 0 ? F(": opening them by that much") : F(": not opening them"));
     out.print(F("# pick: arm IN to its inner end + jaws OPEN, then arm OUT at PWM "));
     out.print(cfg::PICK_REACH_PWM);
     out.print(F(" until the colour sensor sees a cube, "));
@@ -1474,7 +1534,7 @@ void endPick(uint32_t now) {
         out.print(F(", arm back in ("));
         out.print(picker.endAt());
         out.println(F(" pulses from its inner end)"));
-        if (picker.endAt() > cfg::PICK_BACK_IN_PULSES) {
+        if (picker.endAt() > cfg::ARM_NEAR_HOME_PULSES) {
             out.println(F("# (the arm stopped before its inner end: does the cube hit the body?)"));
         }
         if (pickFollow) {
@@ -1536,7 +1596,10 @@ void updatePick(uint32_t now) {
                 out.print(F(" cube confirmed at "));
                 out.print(picker.seenAt());
                 out.print(F(" pulses: going on to "));
-                out.println(picker.target());
+                out.print(picker.target());
+                out.println(picker.capped() ? F(" (cut at the OUT limit: the jaws will end SHORT of the cube; "
+                                                "it is too far out for the arm)")
+                                            : F(""));
                 break;
             case pick::Phase::Close:
                 closeAt = picker.arm();
@@ -1624,7 +1687,9 @@ void printStatus(uint32_t now) {
     } else {
         out.print(F(", arm not homed (9)"));
     }
-    out.print(colourOk ? F(", colour sensor OK") : F(", colour sensor NOT answering"));
+    out.print(colourOk ? F(", colour sensor OK, ") : F(", colour sensor NOT answering, "));
+    gripCount();
+    printJaws();
     if (holding) out.print(F(", HOLDING a cube"));
     out.print(F(", line follow run "));
     out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
@@ -1725,14 +1790,15 @@ bool handle(char c, uint32_t now) {
             return true;
         case 'e': start(0, 0, -cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // IN
         case '4': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // CLOSE a bit
-        case '5':   // OPEN a bit
+        case '5':   // OPEN a bit (always: by hand, to correct the count if the jaws are not really open)
             holding = false;
+            if (gripShutMs == 0) out.println(F("# (counted fully open already: only if they are NOT)"));
             gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now);
             return true;
-        case '7': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::GRIP_FULL_MS, now); return true;  // CLOSE fully
-        case '8':   // OPEN fully
+        case '7': gripFull(true, now); return true;   // CLOSE fully (what is left by the count)
+        case '8':   // OPEN fully (only as far as they are closed, by the count)
             holding = false;
-            gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::GRIP_FULL_MS, now);
+            gripFull(false, now);
             return true;
         case '6':   // which DC output is the gripper on? the next one, with a short + push to see
             gripStop();
@@ -1899,6 +1965,7 @@ void setup() {
     for (gripOut = 0; gripOut < cfg::DC_OUT_COUNT; ++gripOut) gripRun(0);   // every DC output held off
     gripOut = cfg::GRIP_DC_OUT;                                              // (pins not left floating)
     colourPower();   // it answers once the banner below has been printed
+    gripShutMs = 0;  // the jaws are taken as fully open at start-up
 
     out.println();
     out.println(F("# ColonyAFIS hw_robot " CFG_FW_VERSION ": motors, encoders, ultrasonic, line follower, IMU"));
@@ -1955,6 +2022,8 @@ void setup() {
     out.print(pickOn ? F("# pick after the line-up ON (P switches it), ") : F("# pick after the line-up OFF (P switches it), "));
     printExtra();
     out.println(F(" more after the colour sensor sees the cube (X)"));
+    out.println(F("# gripper: jaws taken as fully OPEN now (their position is counted from here; 8 and the "
+                  "pick never open them past that)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
