@@ -182,7 +182,8 @@ constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
 constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
 constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
 // Arm motor in slot 3 confirmed again by Munad, 4 Dec 2026 (desk test hw_arm).
-// Gripper jaws motor: slot not known yet (needs a 4th driver module in slot 4).
+// Gripper jaws motor: a DC motor in slot 4 (Munad), no encoder used for it.
+constexpr uint8_t  GRIP_SLOT        = 4;
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
 // 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
 // wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
@@ -203,6 +204,11 @@ constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
 constexpr uint8_t  HW_PWM_MIN       = 60;
 constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
+// Arm (3 / e) and gripper (4 / 5) keys: their own power, not the driving speed (m, a, d).
+// 9 Dec: the arm moved at PWM 100, ~140 encoder pulses/s.
+constexpr uint8_t  HW_ARM_PWM       = 120;
+constexpr uint8_t  HW_GRIP_PWM      = 120;
+constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the jaws may close on something
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Wheels desk test (hw_wheels) ----------
