@@ -123,12 +123,12 @@ constexpr float    TURN_MAX_DEG         = 20.0f;  // more off than this: the lin
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
 // 27 Nov 2026: port 8. 9 Dec: unplugged. 10 Dec (Munad): plugged into PORT 5, the closest to the
-// gripper it rides on. WARNING: port 5 has no I2C (white) wires, so the sensor cannot answer there
-// (the IMU did not answer on port 5 either). It needs port 6, 7 or 8 (a longer cable?).
-// hw_color refuses to build while it shares US_PORT.
-constexpr uint8_t  COLOR_PORT       = 5;
-constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // port 5: 16
-constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // port 5: 17, LOW = on
+// gripper it rides on, but port 5 has no I2C (white) wires, so it could not answer there (the IMU did
+// not answer on port 5 either). Then (Munad, 10 Dec) ports 5 and 7 swapped: colour sensor on PORT 7,
+// line follower on port 5. hw_color refuses to build while it shares US_PORT.
+constexpr uint8_t  COLOR_PORT       = 7;
+constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // port 7: 64
+constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // port 7: 65, LOW = on
 constexpr uint8_t  COLOR_I2C_ADDR   = 0x38;
 constexpr uint16_t COLOR_PERIOD_MS  = 200;    // the chip measures every 160 ms; read a little slower
 constexpr uint8_t  COLOR_SAMPLES    = 20;     // plan: each cube and card read 20 times
@@ -169,7 +169,10 @@ constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s stan
 // 4 Dec 2026, robot complete (Munad): port 7, at the ball end, about 2 cm above the mat.
 // Measured 8 Dec (Munad): eyes 12 cm ahead of the point between the wheels, 1.3 cm to the right,
 // about 1 cm apart, 1.5 cm above the mat.
-constexpr uint8_t  LINE_PORT        = 7;
+// 10 Dec (Munad): moved to PORT 5 (swapped with the colour sensor, which needs port 7's I2C). Port 5
+// is the shield's serial port: fine for the line follower's two inputs (desk test 1 Dec), but the
+// ultrasonic got no echo there (27 Nov). S1 / S2 are the module's own outputs: same eyes on any port.
+constexpr uint8_t  LINE_PORT        = 5;
 constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
 constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
 // Which eye is S1. Left/right = as seen standing behind the robot (wheel end), looking towards the
