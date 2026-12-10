@@ -1,0 +1,24 @@
+# 10 Dec 2026, hw_robot on the assembled robot, ultrasonic port 6, line following PWM 140 with speed control, scan every 50 ms (~1.2 cm).
+# Log: logs/device-monitor-261210-130644.log (not committed). Cubes in the deposit at various places and angles; a box; the 16 cm "robot".
+# kind/width/core/dist/x/readings/faint = the scan O line. lineup = gripper line-up (src/core/align.h, GRIP_BEHIND_US_CM 8):
+#   to_go_cm = target - position by the encoders when done (+ = jaws short of the cube middle, - = ahead). Ruler check of the jaws: not yet measured.
+# MISS (run at t=216317 ms): far cube at the deposit edge, turned ~45 deg: ONE echo per pass (21.9 cm at x 33.6, 22.4 cm at x 68.3), all other readings no echo.
+#   All 9-10 Dec scan runs: 13 lone echoes at 15-25 cm in 43 m of following, mostly where no cube was: one echo alone cannot count as a cube.
+run_t_ms,kind,width_cm,core_cm,dist_cm,x_first_cm,x_last_cm,readings,faint,lineup,to_go_cm,moves,lineup_ms
+31976,CUBE,5.0,5.0,7.5,69.4,74.5,5,0,DONE,0.1,1,487
+51321,CUBE,8.7,8.7,10.0,7.6,16.3,8,0,DONE,-0.1,1,476
+59014,CUBE,7.2,7.2,7.9,54.0,61.2,7,0,DONE,-0.1,0,217
+86967,OBSTACLE,12.1,12.1,6.8,6.9,19.0,11,0,,,,
+86967,CUBE,10.9,10.9,17.8,26.4,37.2,8,0,DONE,-0.0,1,617
+101144,NOISE,2.4,2.4,8.3,22.6,24.9,3,0,,,,
+101144,CUBE,9.8,7.4,7.6,31.9,41.7,8,0,DONE,-0.3,0,216
+134060,CUBE,14.8,6.1,10.6,2.1,16.9,13,0,DONE,0.4,0,246
+137739,CUBE,9.8,7.3,13.0,26.1,35.9,7,0,DONE,-0.2,1,597
+141451,CUBE,7.1,6.0,9.9,21.2,28.3,7,0,DONE,-0.2,1,426
+176689,CUBE,9.4,9.4,18.4,50.5,59.9,8,0,DONE,-0.1,1,527
+181318,CUBE,11.8,10.6,18.6,12.9,24.7,11,0,DONE,-0.0,1,607
+212705,CUBE,13.7,5.0,16.5,5.9,19.6,11,0,DONE,-0.2,0,216
+267476,CUBE,13.6,6.1,18.1,6.2,19.8,12,0,DONE,-0.1,1,677
+281255,ROBOT,21.6,20.5,8.0,14.6,36.3,18,0,,,,
+281255,CUBE,10.9,10.9,18.9,59.3,70.2,9,0,DONE,-0.1,1,587
+216317,MISS,,,,,,,,,,,
