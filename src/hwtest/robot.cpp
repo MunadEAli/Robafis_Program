@@ -1376,7 +1376,8 @@ void setup() {
     attachInterrupt(motor[0]->getIntNum(), onEncoder<0>, RISING);
     attachInterrupt(motor[1]->getIntNum(), onEncoder<1>, RISING);
     attachInterrupt(motor[2]->getIntNum(), onEncoder<2>, RISING);
-    gripRun(0);   // the gripper's DC output: pins set, motor off
+    for (gripOut = 0; gripOut < cfg::DC_OUT_COUNT; ++gripOut) gripRun(0);   // every DC output held off
+    gripOut = cfg::GRIP_DC_OUT;                                              // (pins not left floating)
 
     out.println();
     out.println(F("# ColonyAFIS hw_robot " CFG_FW_VERSION ": motors, encoders, ultrasonic, line follower, IMU"));
