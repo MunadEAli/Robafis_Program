@@ -11,8 +11,9 @@
 // Single motors, raw direction (to find out which way is which; the sign settings are NOT used):
 //   1 / q   cfg::DRIVE_LEFT_SLOT  (the left wheel, if config.h is right)   +PWM / -PWM
 //   2 / w   cfg::DRIVE_RIGHT_SLOT (the right wheel, if config.h is right)  +PWM / -PWM
-//   3 / e   cfg::ARM_SLOT (arm, rack)                                      +PWM / -PWM   (short nudge)
-//   4 / 5   cfg::GRIP_SLOT (gripper jaws, DC motor, no encoder)            +PWM / -PWM   (short push)
+//   3 / e   cfg::ARM_SLOT (arm, rack): 3 = OUT, e = IN (cfg::ARM_OUT_SIGN)  (short nudge)
+//   4 / 5   gripper jaws: 2-wire DC motor on DC output cfg::DC_OUT_NAME[...]  +PWM / -PWM  (short push)
+//   6       gripper keys: try the NEXT DC output (4A 4B 3A 2A 1A), with one short + push on it
 //   (arm and gripper: their own PWM, cfg::HW_ARM_PWM / HW_GRIP_PWM, not the a / d / m speed)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
@@ -36,11 +37,10 @@
 //   is numbered (#1, #2...) so a ruler result can be given for each.
 //
 // While a motor runs, 10 lines a second:
-//   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<pwm4>,<enc1>,<enc2>,<enc3>,<enc4>,<speed1>,<speed2>,<speed3>,<speed4>
-//     motor 4 = gripper, no encoder: enc4 and speed4 stay 0
+//   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
 //     enc = encoder pulses since the last z, speed = pulses per second
 // When it stops:
-//   T,<ran ms>,<pulses 1>,<pulses 2>,<pulses 3>,<pulses 4>     pulses gained during this run
+//   T,<ran ms>,<pulses 1>,<pulses 2>,<pulses 3>     pulses gained during this run
 //   # turned <deg> deg (IMU)                         heading change during the run, + = left
 //
 // While line following, on every change and 10 times a second:
@@ -82,13 +82,12 @@ namespace {
 
 Print& out = desk::out();
 
-constexpr uint8_t N = 4;   // motors: left wheel, right wheel, arm (slot 3), gripper (slot 4)
+constexpr uint8_t N = 3;   // encoder motors: left wheel, right wheel, arm (slot 3). Gripper: see below
 // The library's motor objects can't be copied, so three objects and a table of pointers.
 MeEncoderOnBoard motorLeft(cfg::DRIVE_LEFT_SLOT);
 MeEncoderOnBoard motorRight(cfg::DRIVE_RIGHT_SLOT);
 MeEncoderOnBoard motorArm(cfg::ARM_SLOT);
-MeEncoderOnBoard motorGrip(cfg::GRIP_SLOT);   // plain DC motor: no encoder interrupt, its count stays 0
-MeEncoderOnBoard* const motor[N] = {&motorLeft, &motorRight, &motorArm, &motorGrip};
+MeEncoderOnBoard* const motor[N] = {&motorLeft, &motorRight, &motorArm};
 
 // Encoder interrupts: channel A rising, channel B gives the direction (Makeblock's own example).
 template <uint8_t I>
@@ -390,11 +389,10 @@ void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a
     endScan();
 }
 
-// drive = false: p1..p4 go to the motors as they are (single motor keys, raw direction).
+// drive = false: p1..p3 go to the motors as they are (single motor keys, raw direction).
 // drive = true: p1 / p2 are the left / right wheel in robot terms (+ = forward), through the wheel
-// signs and, if on, the speed control. p3 = arm (slot 3), p4 = gripper (slot 4).
-void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false,
-           int16_t p4 = 0) {
+// signs and, if on, the speed control. p3 = arm (slot 3).
+void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
     if (follower.active()) stopFollow(now);
     endStep(now, F("a motor key"));
     stopSpeedCtl();
@@ -408,7 +406,6 @@ void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, b
     runLimitMs   = limitMs;
     lastReportMs = now;
     pwm[2] = p3;
-    pwm[3] = p4;
     if (drive) {
         driveWheels(p1, p2, now);
         out.print(F("# drive left "));
@@ -427,8 +424,6 @@ void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, b
         out.print(p2);
         out.print(',');
         out.print(p3);
-        out.print(',');
-        out.print(p4);
     }
     out.print(F(" for "));
     out.print(limitMs);
@@ -760,8 +755,7 @@ void stepDrive(int16_t req) {
     const int16_t left = step == Step::Turn ? -req : req;
     pwm[0] = left * wheelSign[0];
     pwm[1] = req * wheelSign[1];
-    pwm[2] = 0;   // arm and gripper off while the wheels drive
-    pwm[3] = 0;
+    pwm[2] = 0;   // the arm stays off while the wheels drive
     applyPwm();
 }
 
@@ -1037,8 +1031,7 @@ void updateFollow(uint32_t now) {
         follower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
     // The follower speaks of "forward" along the line; driveWheels turns that into each motor's PWM
     // (wheel signs, and the speed control if on).
-    pwm[2] = 0;   // arm and gripper off while the wheels drive
-    pwm[3] = 0;
+    pwm[2] = 0;   // the arm stays off while the wheels drive
     driveWheels(w.left * cfg::FOLLOW_DIRECTION, w.right * cfg::FOLLOW_DIRECTION, now);
 
     const linefollow::Phase ph = follower.phase();
@@ -1079,6 +1072,59 @@ void updateFollow(uint32_t now) {
     }
 }
 
+// ---------- Gripper jaws (keys 4 / 5, 6 finds the output) ----------
+// A plain 2-wire DC motor on one of the DC outputs next to the driver slots (which one: key 6 tries
+// them in turn). No encoder: each push is timed, cfg::HW_GRIP_MS. Pins driven directly (see
+// cfg::DC_OUT_* in config.h for why not Makeblock's DC motor class).
+uint8_t  gripOut    = cfg::GRIP_DC_OUT;
+int16_t  gripPwmNow = 0;
+uint32_t gripStopMs = 0;
+
+void gripRun(int16_t p) {   // + / - = the output's two directions (raw), 0 = off
+    const uint8_t d1 = cfg::DC_OUT_DIR1[gripOut];
+    const uint8_t d2 = cfg::DC_OUT_DIR2[gripOut];
+    pinMode(d1, OUTPUT);
+    pinMode(d2, OUTPUT);
+    if (p > 0) {
+        digitalWrite(d2, LOW);
+        digitalWrite(d1, HIGH);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], p);
+    } else if (p < 0) {
+        digitalWrite(d1, LOW);
+        digitalWrite(d2, HIGH);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], -p);
+    } else {
+        digitalWrite(d1, LOW);
+        digitalWrite(d2, LOW);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], 0);
+    }
+    gripPwmNow = p;
+}
+
+void gripPush(int16_t p, uint32_t now) {
+    gripRun(p);
+    gripStopMs = now + cfg::HW_GRIP_MS;
+    out.print(F("# gripper "));
+    if (p > 0) out.print('+');
+    out.print(p);
+    out.print(F(" for "));
+    out.print(cfg::HW_GRIP_MS);
+    out.print(F(" ms on DC output "));
+    out.print(cfg::DC_OUT_NAME[gripOut]);
+    desk::endReply(now);
+}
+
+void gripStop() {
+    if (gripPwmNow != 0) gripRun(0);
+}
+
+void updateGrip(uint32_t now) {
+    if (gripPwmNow != 0 && static_cast<int32_t>(now - gripStopMs) >= 0) {
+        gripRun(0);
+        out.println(F("# gripper push done"));
+    }
+}
+
 void printHelp() {
     out.print(F("# 1/q slot "));
     out.print(cfg::DRIVE_LEFT_SLOT);
@@ -1086,9 +1132,10 @@ void printHelp() {
     out.print(cfg::DRIVE_RIGHT_SLOT);
     out.print(F(" (right wheel?) +/-, 3/e slot "));
     out.print(cfg::ARM_SLOT);
-    out.print(F(" arm +/-, 4/5 slot "));
-    out.print(cfg::GRIP_SLOT);
-    out.println(F(" gripper +/- (short pushes, raw direction, signs not used)"));
+    out.println(F(" arm OUT / IN (short pushes)"));
+    out.print(F("# 4/5 gripper +/- (short pushes) on DC output "));
+    out.print(cfg::DC_OUT_NAME[gripOut]);
+    out.println(F(", 6 = try the next DC output (4A 4B 3A 2A 1A) with one + push"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
@@ -1104,7 +1151,7 @@ void printHelp() {
     out.println(F("# o cube scan on/off while line following (ultrasonic: stops at a cube)"));
     out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
     out.println(F("# y straighten after the line-up on/off (turns back to the line's direction, then checks)"));
-    out.println(F("# E,t,pwm1..4,enc1..4,speed1..4   T,ran_ms,pulses1..4   (4 = gripper: no encoder, always 0)"));
+    out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
 }
 
 void printStatus(uint32_t now) {
@@ -1153,6 +1200,7 @@ bool handle(char c, uint32_t now) {
         case ' ':
             if (follower.active()) stopFollow(now);
             endStep(now, F("STOP command"));
+            gripStop();
             stopAll(now, F("STOP command"));
             out.print(F("# all motors off"));
             desk::endReply(now);
@@ -1192,10 +1240,18 @@ bool handle(char c, uint32_t now) {
         case 'q': start(-p, 0, 0, cfg::HW_RUN_MS, now); return true;
         case '2': start(0,  p, 0, cfg::HW_RUN_MS, now); return true;
         case 'w': start(0, -p, 0, cfg::HW_RUN_MS, now); return true;
-        case '3': start(0, 0,  cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;
-        case 'e': start(0, 0, -cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;
-        case '4': start(0, 0, 0, cfg::HW_GRIP_MS, now, false,  cfg::HW_GRIP_PWM); return true;
-        case '5': start(0, 0, 0, cfg::HW_GRIP_MS, now, false, -cfg::HW_GRIP_PWM); return true;
+        case '3': start(0, 0,  cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // OUT
+        case 'e': start(0, 0, -cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // IN
+        case '4': gripPush( cfg::HW_GRIP_PWM, now); return true;
+        case '5': gripPush(-cfg::HW_GRIP_PWM, now); return true;
+        case '6':   // which DC output is the gripper on? the next one, with a short + push to see
+            gripStop();
+            gripOut = (gripOut + 1) % cfg::DC_OUT_COUNT;
+            out.print(F("# gripper keys now on DC output "));
+            out.print(cfg::DC_OUT_NAME[gripOut]);
+            out.println(F(" (if the jaws move now, tell me this name)"));
+            gripPush(cfg::HW_GRIP_PWM, now);
+            return true;
         case 'f': start( p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
         case 'b': start(-p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
         case 'l': start(-p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
@@ -1320,6 +1376,7 @@ void setup() {
     attachInterrupt(motor[0]->getIntNum(), onEncoder<0>, RISING);
     attachInterrupt(motor[1]->getIntNum(), onEncoder<1>, RISING);
     attachInterrupt(motor[2]->getIntNum(), onEncoder<2>, RISING);
+    gripRun(0);   // the gripper's DC output: pins set, motor off
 
     out.println();
     out.println(F("# ColonyAFIS hw_robot " CFG_FW_VERSION ": motors, encoders, ultrasonic, line follower, IMU"));
@@ -1329,8 +1386,8 @@ void setup() {
     out.print(cfg::DRIVE_RIGHT_SLOT);
     out.print(F(", arm motor slot "));
     out.print(cfg::ARM_SLOT);
-    out.print(F(", gripper motor slot "));
-    out.print(cfg::GRIP_SLOT);
+    out.print(F(", gripper on DC output "));
+    out.print(cfg::DC_OUT_NAME[cfg::GRIP_DC_OUT]);
     if (cfg::US_PORT == 0) {
         out.println(F("; ultrasonic not plugged in"));
     } else {
@@ -1397,6 +1454,7 @@ void loop() {
     desk::poll(now, handle);
     updateFollow(now);
     updateStep(now);
+    updateGrip(now);
     updateSpeedCtl(now);
 
     if (running) {

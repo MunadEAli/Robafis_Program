@@ -122,12 +122,13 @@ constexpr float    TURN_MAX_DEG         = 20.0f;  // more off than this: the lin
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
-// 9 Dec 2026: unplugged while the ultrasonic used port 8; the ultrasonic is on port 6 since the afternoon,
-// so port 8 is free again. The colour sensor AND the IMU each need a port with a white (I2C) patch
-// (6, 7 or 8). hw_color refuses to build while it shares US_PORT.
-constexpr uint8_t  COLOR_PORT       = 8;      // plugged in by Munad, 27 Nov 2026
-constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // 67 (A13)
-constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // 66 (A12), LOW = on
+// 27 Nov 2026: port 8. 9 Dec: unplugged. 10 Dec (Munad): plugged into PORT 5, the closest to the
+// gripper it rides on. WARNING: port 5 has no I2C (white) wires, so the sensor cannot answer there
+// (the IMU did not answer on port 5 either). It needs port 6, 7 or 8 (a longer cable?).
+// hw_color refuses to build while it shares US_PORT.
+constexpr uint8_t  COLOR_PORT       = 5;
+constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // port 5: 16
+constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // port 5: 17, LOW = on
 constexpr uint8_t  COLOR_I2C_ADDR   = 0x38;
 constexpr uint16_t COLOR_PERIOD_MS  = 200;    // the chip measures every 160 ms; read a little slower
 constexpr uint8_t  COLOR_SAMPLES    = 20;     // plan: each cube and card read 20 times
@@ -143,9 +144,9 @@ constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
 constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
-// 9 Dec 2026 (Munad): moved from port 6 to port 5. It does NOT answer there ("no answer at I2C 0x68"):
-// port 5 has no I2C (white) wires. It needs port 6, 7 or 8 (the port number itself is only for messages).
-constexpr uint8_t  IMU_PORT         = 5;
+// 9 Dec 2026 (Munad): moved from port 6 to port 5, where it did NOT answer (port 5 has no I2C wires).
+// 10 Dec (Munad): moved to port 8 (I2C). It needs port 6, 7 or 8 (the number is only for messages).
+constexpr uint8_t  IMU_PORT         = 8;
 constexpr uint8_t  IMU_I2C_ADDR     = 0x68;
 constexpr uint8_t  IMU_DLPF_CFG     = 3;      // plan: on-chip low-pass 44 Hz
 constexpr float    IMU_GYRO_LSB_PER_DPS = 65.5f;    // +-500 deg/s range (datasheet)
@@ -182,8 +183,22 @@ constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
 constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
 constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
 // Arm motor in slot 3 confirmed again by Munad, 4 Dec 2026 (desk test hw_arm).
-// Gripper jaws motor: a DC motor in slot 4 (Munad), no encoder used for it.
-constexpr uint8_t  GRIP_SLOT        = 4;
+// Arm direction (Munad, 10 Dec, hw_robot key 3): a positive PWM moves the arm OUT (away from the
+// body); its encoder counts up then (9 Dec logs).
+constexpr int8_t   ARM_OUT_SIGN     = 1;
+// Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
+// (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
+// B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
+// the free outputs are 4A, 4B, 1A, 2A, 3A. Pins from Makeblock's MeMegaPi.cpp (megapi_dc_Port):
+// direction 1, direction 2, PWM (A2 = 56 ... A5 = 59). hw_robot key 6 tries the next one.
+// Driven with digitalWrite / analogWrite only: Makeblock's MeMegaPiDCMotor class would change the
+// PWM timers the wheels use (unequal wheels again, see setup() in hw_robot).
+constexpr uint8_t  DC_OUT_COUNT = 5;
+constexpr char     DC_OUT_NAME[DC_OUT_COUNT][3] = {"4A", "4B", "3A", "2A", "1A"};
+constexpr uint8_t  DC_OUT_DIR1[DC_OUT_COUNT]    = {57, 59, 47, 40, 33};
+constexpr uint8_t  DC_OUT_DIR2[DC_OUT_COUNT]    = {56, 58, 48, 41, 32};
+constexpr uint8_t  DC_OUT_PWM[DC_OUT_COUNT]     = { 4,  5,  6,  7, 11};
+constexpr uint8_t  GRIP_DC_OUT      = 0;      // index in the table above: not known yet, key 6 finds it
 // Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
 // 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
 // wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
@@ -204,7 +219,7 @@ constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
 constexpr uint8_t  HW_PWM_MIN       = 60;
 constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
 constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
-// Arm (3 / e) and gripper (4 / 5) keys: their own power, not the driving speed (m, a, d).
+// Arm (3 out / e in) and gripper (4 / 5) keys: their own power, not the driving speed (m, a, d).
 // 9 Dec: the arm moved at PWM 100, ~140 encoder pulses/s.
 constexpr uint8_t  HW_ARM_PWM       = 120;
 constexpr uint8_t  HW_GRIP_PWM      = 120;
