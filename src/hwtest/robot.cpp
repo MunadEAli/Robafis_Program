@@ -1549,7 +1549,7 @@ bool startPick(uint32_t now, bool follow) {
     out.print(F("# pick: "));
     printJaws();
     out.println(gripShutMs > 0 ? F(": opening them by that much") : F(": not opening them"));
-    out.print(F("# pick: arm IN to its inner end + jaws OPEN, then arm OUT at PWM "));
+    out.print(F("# pick: arm IN (if out, stopping short of its inner end) + jaws OPEN, then arm OUT at PWM "));
     out.print(cfg::PICK_REACH_PWM);
     out.print(F(" until the colour sensor sees a cube, "));
     printExtra();
