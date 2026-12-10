@@ -186,6 +186,16 @@ constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, unde
 // Arm direction (Munad, 10 Dec, hw_robot key 3): a positive PWM moves the arm OUT (away from the
 // body); its encoder counts up then (9 Dec logs).
 constexpr int8_t   ARM_OUT_SIGN     = 1;
+// Arm travel (Munad, 10 Dec, logs/device-monitor-261210-143219.log): the INNER end is a hard stop
+// (the 7th e push moved only 34 pulses: stalled there). From it, 8 pushes of 3 reach the OUT limit,
+// which the arm must never pass (no hard stop there): encoder -565 -> ~+290 = ~850 pulses (8 pushes
+// of 99-109, plus a few pulses of roll after each). The arm homes on the inner end (hw_robot key 9:
+// in slowly until it stalls = 0), and an OUT move is cut when it reaches the limit.
+constexpr int16_t  ARM_OUT_MAX_PULSES    = 840;   // OUT limit from the inner end (~850 measured, a little inside)
+constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
+constexpr uint8_t  ARM_HOME_PWM          = 100;   // gentle: it ends against the stop (it moved at 100 on 9 Dec)
+constexpr uint16_t ARM_HOME_STALL_MS     = 150;   // no encoder pulse (< 2) for this long: at the inner end
+constexpr uint16_t ARM_HOME_MAX_MS       = 7000;  // the whole stroke takes ~4-5 s at PWM 100
 // Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
 // (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
 // B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so

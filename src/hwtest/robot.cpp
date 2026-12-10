@@ -12,13 +12,15 @@
 //   1 / q   cfg::DRIVE_LEFT_SLOT  (the left wheel, if config.h is right)   +PWM / -PWM
 //   2 / w   cfg::DRIVE_RIGHT_SLOT (the right wheel, if config.h is right)  +PWM / -PWM
 //   3 / e   cfg::ARM_SLOT (arm, rack): 3 = OUT, e = IN (cfg::ARM_OUT_SIGN)  (short nudge)
+//   9       arm HOME: in slowly until it stops at its inner end = 0. Needed before 3: OUT moves are
+//           cut at cfg::ARM_OUT_MAX_PULSES from there (the OUT end has no stop)
 //   4 / 5   gripper jaws CLOSE / OPEN (cfg::GRIP_CLOSE_SIGN): 2-wire DC motor on DC output 4B (short push)
 //   7 / 8   gripper CLOSE / OPEN fully (cfg::GRIP_FULL_MS, timed: no encoder)
 //   6       gripper keys: try the NEXT DC output (4A 4B 3A 2A 1A), with one short + push on it
 //   (arm and gripper: their own PWM, cfg::HW_ARM_PWM / HW_GRIP_PWM, not the a / d / m speed)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
 //   f forward   b backward   l spin left   r spin right
-// Other: a faster  d slower  z encoders to 0  p status  v version  h help
+// Other: a faster  d slower  z wheel encoders to 0  p status  v version  h help
 // Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
 // Line following (src/core/line_follow.h): g go = search the line, then follow its edge
 //   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong
@@ -195,6 +197,8 @@ float gyro(uint8_t i) { return imuRaw[4 + i] / cfg::IMU_GYRO_LSB_PER_DPS; }  // 
 int16_t  pwm[N]      = {0, 0, 0};
 uint8_t  speedPwm    = cfg::HW_PWM_START;
 bool     running     = false;
+bool     homing      = false;   // the arm is going in to its inner end (key 9)
+bool     armHomed    = false;   // the arm's encoder counts from its inner end (0), + = out
 float    runHeading0 = 0.0f;
 uint32_t runStartMs  = 0;
 uint32_t runLimitMs  = 0;
@@ -396,6 +400,7 @@ void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a
 void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
     if (follower.active()) stopFollow(now);
     endStep(now, F("a motor key"));
+    homing = false;
     stopSpeedCtl();
     runHeading0 = headingDeg;
     for (uint8_t i = 0; i < N; ++i) {
@@ -453,6 +458,13 @@ void stopAll(uint32_t now, const __FlashStringHelper* why) {
     }
     out.print(F("# stopped: "));
     out.println(why);
+    if (armHomed && readPulses(2) != runStart[2]) {
+        out.print(F("# arm at "));
+        out.print(readPulses(2) * cfg::ARM_OUT_SIGN);
+        out.print(F(" pulses from its inner end (OUT limit "));
+        out.print(cfg::ARM_OUT_MAX_PULSES);
+        out.println(')');
+    }
     if (wasCtl) {
         printTrims();
         out.println();
@@ -1129,6 +1141,68 @@ void updateGrip(uint32_t now) {
     }
 }
 
+// ---------- Arm: home on the inner end (9), never past the OUT limit ----------
+// The inner end is a hard stop: homing drives the arm in slowly until the encoder stops counting,
+// and that is 0. The OUT end has no stop, so an OUT move is cut at cfg::ARM_OUT_MAX_PULSES (loop()).
+// The encoder starts at 0 wherever the arm is when the board starts, so 3 (out) waits for a home.
+uint32_t homeStartMs    = 0;
+uint32_t homeLastMoveMs = 0;
+long     homeLastPos    = 0;
+long     homeStartPos   = 0;
+
+long armPos() { return readPulses(2) * cfg::ARM_OUT_SIGN; }   // pulses from the inner end, + = out
+
+void startHome(uint32_t now) {
+    if (follower.active()) stopFollow(now);
+    endStep(now, F("arm homing"));
+    stopAll(now, F("arm homing"));
+    homing         = true;
+    homeStartMs    = now;
+    homeLastMoveMs = now;
+    homeLastPos    = readPulses(2);
+    homeStartPos   = homeLastPos;
+    pwm[2] = -cfg::ARM_OUT_SIGN * cfg::ARM_HOME_PWM;
+    applyPwm();
+    out.print(F("# arm homing: going IN slowly until it stops at its inner end (at most "));
+    out.print(cfg::ARM_HOME_MAX_MS / 1000);
+    out.print(F(" s). s or space stops"));
+    desk::endReply(now);
+}
+
+void updateHome(uint32_t now) {
+    if (!homing) return;
+    const long p = readPulses(2);
+    if (p - homeLastPos >= 2 || homeLastPos - p >= 2) {   // still moving
+        homeLastPos    = p;
+        homeLastMoveMs = now;
+    }
+    const bool stalled = now - homeLastMoveMs >= cfg::ARM_HOME_STALL_MS;
+    const bool timeUp  = now - homeStartMs >= cfg::ARM_HOME_MAX_MS;
+    if (!stalled && !timeUp) return;
+    pwm[2] = 0;
+    applyPwm();
+    homing = false;
+    if (!stalled) {
+        armHomed = false;
+        out.println(F("# arm homing FAILED: still moving after the time limit (no inner end?). Not homed"));
+        return;
+    }
+    noInterrupts();
+    motorArm.setPulsePos(0);
+    interrupts();
+    armHomed = true;
+    const long moved = homeStartPos > p ? homeStartPos - p : p - homeStartPos;
+    out.print(F("# arm HOMED: inner end = 0 (it went in "));
+    out.print(moved);
+    out.print(F(" pulses). 3 = out, never past "));
+    out.print(cfg::ARM_OUT_MAX_PULSES);
+    out.println(F(" pulses"));
+    if (moved < 5) {
+        out.println(F("# (it did not move: it was fully in already, or the battery is off. "
+                      "If the battery was off, press 9 again with it on)"));
+    }
+}
+
 void printHelp() {
     out.print(F("# 1/q slot "));
     out.print(cfg::DRIVE_LEFT_SLOT);
@@ -1136,12 +1210,12 @@ void printHelp() {
     out.print(cfg::DRIVE_RIGHT_SLOT);
     out.print(F(" (right wheel?) +/-, 3/e slot "));
     out.print(cfg::ARM_SLOT);
-    out.println(F(" arm OUT / IN (short pushes)"));
+    out.println(F(" arm OUT / IN (short pushes), 9 arm HOME (in to its end: needed before 3)"));
     out.print(F("# 4 gripper CLOSE, 5 OPEN (short pushes), 7 CLOSE fully, 8 OPEN fully, on DC output "));
     out.print(cfg::DC_OUT_NAME[gripOut]);
     out.println(F(", 6 = try the next DC output (4A 4B 3A 2A 1A) with one + push"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
-    out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
+    out.println(F("# s or space STOP, a faster, d slower, z wheel encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
     out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
     out.print(F("# m speed "));
@@ -1170,6 +1244,15 @@ void printStatus(uint32_t now) {
         out.print(F(", ultrasonic "));
         out.print(usCm(), 1);
         out.print(F(" cm"));
+    }
+    if (armHomed) {
+        out.print(F(", arm "));
+        out.print(armPos());
+        out.print(F(" of "));
+        out.print(cfg::ARM_OUT_MAX_PULSES);
+        out.print(F(" pulses out"));
+    } else {
+        out.print(F(", arm not homed (9)"));
     }
     out.print(F(", line follow run "));
     out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
@@ -1205,6 +1288,10 @@ bool handle(char c, uint32_t now) {
             if (follower.active()) stopFollow(now);
             endStep(now, F("STOP command"));
             gripStop();
+            if (homing) {
+                homing = false;
+                out.println(F("# arm homing stopped: not homed"));
+            }
             stopAll(now, F("STOP command"));
             out.print(F("# all motors off"));
             desk::endReply(now);
@@ -1244,7 +1331,22 @@ bool handle(char c, uint32_t now) {
         case 'q': start(-p, 0, 0, cfg::HW_RUN_MS, now); return true;
         case '2': start(0,  p, 0, cfg::HW_RUN_MS, now); return true;
         case 'w': start(0, -p, 0, cfg::HW_RUN_MS, now); return true;
-        case '3': start(0, 0,  cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // OUT
+        case '3':   // OUT, only once homed, and never past the OUT limit
+            if (!armHomed) {
+                out.print(F("# arm not homed yet: press 9 first (it goes IN to its end, then knows where it is)"));
+                desk::endReply(now);
+            } else if (armPos() >= cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES) {
+                out.print(F("# arm already at its OUT limit ("));
+                out.print(armPos());
+                out.print(F(" pulses): e brings it in"));
+                desk::endReply(now);
+            } else {
+                start(0, 0, cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now);
+            }
+            return true;
+        case '9':
+            startHome(now);
+            return true;
         case 'e': start(0, 0, -cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // IN
         case '4': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // CLOSE a bit
         case '5': gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // OPEN a bit
@@ -1292,12 +1394,12 @@ bool handle(char c, uint32_t now) {
         case 'z':
             endStep(now, F("encoders set to 0"));   // its position is counted from the encoders
             noInterrupts();
-            for (uint8_t i = 0; i < N; ++i) motor[i]->setPulsePos(0);
+            for (uint8_t i = 0; i < 2; ++i) motor[i]->setPulsePos(0);   // wheels only: the arm keeps its home
             interrupts();
             if (ctlActive) {                 // the controllers count from the new zero
                 for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].start(fwdPulses(i), now);
             }
-            out.print(F("# encoders set to 0"));
+            out.print(F("# wheel encoders set to 0 (the arm keeps its home)"));
             desk::endReply(now);
             return true;
         case 'u':
@@ -1464,6 +1566,11 @@ void loop() {
     updateGrip(now);
     updateSpeedCtl(now);
 
+    updateHome(now);
+    if (running && armHomed && pwm[2] * cfg::ARM_OUT_SIGN > 0 &&
+        armPos() >= cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES) {
+        stopAll(now, F("arm at its OUT limit"));
+    }
     if (running) {
         if (now - runStartMs >= runLimitMs) {
             stopAll(now, F("time up"));
