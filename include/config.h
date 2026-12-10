@@ -152,6 +152,20 @@ constexpr float    COLOR_REF_RED[3]    = {12.98f, 2.85f,  1.43f};
 constexpr float    COLOR_REF_NONE[3]   = { 5.89f, 8.06f,  2.98f};
 constexpr float    COLOR_MAX_DIST      = 3.0f;
 constexpr uint16_t COLOR_MIN_C         = 20;     // darker than this (LEDs off, sensor covered): none
+// LED method (what hw_robot's pick and C use since 10 Dec; src/core/color_id.h classifyLed): gain x16,
+// the LEDs switched on / off after every measurement, each measurement paired with the one before:
+// on minus off = only our own LED light back, the room light cancels. Why: on 10 Dec the sensor read
+// the cubes from ~3-4 cm (Munad) and, LEDs always on, saw yellow but not blue. 30 Nov at 4 cm, x16: LED
+// light back (clear) yellow card 554, red 210, black 65; the blue cube sends back ~1/4 of yellow's.
+constexpr uint8_t  COLOR_GAIN_BITS     = 0x02;   // MODE_CONTROL2 gain: 0x00 x1, 0x01 x2, 0x02 x16
+constexpr float    COLOR_MIN_LED_C     = 40.0f;  // less LED light back (clear, x16): nothing in front
+constexpr float    COLOR_MAX_LED_DIST  = 3.5f;   // farther from every cube fingerprint: not a cube
+constexpr uint8_t  COLOR_POLL_MS       = 5;      // ask the chip "new measurement?" (VALID bit) this often
+constexpr uint16_t COLOR_VALID_WAIT_MS = 250;    // no VALID for this long: read anyway (160 ms per measurement)
+// The pick's baseline: the LED light back while nothing is in front yet (from the gripper's own parts,
+// e.g. Makeblock's blue metal, lit by the sensor's LEDs), averaged over the first readings of the reach
+// (once the arm is PICK_LOOK_FROM_PULSES out) and taken off every reading after.
+constexpr uint8_t  COLOR_BASE_READINGS = 2;
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
 // 9 Dec 2026 (Munad): moved from port 6 to port 5, where it did NOT answer (port 5 has no I2C wires).
@@ -286,7 +300,8 @@ constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while someth
 // jaws CLOSE, arm IN, and line following again.
 constexpr bool     PICK_DEFAULT        = true;   // P switches it
 constexpr uint8_t  PICK_REACH_PWM      = 100;    // arm OUT while looking: ~150 pulses/s (9 Dec), slow so it stops in time
-constexpr uint16_t PICK_CONFIRM_MS     = 350;    // stopped at the first sight: the first reading after this decides
+constexpr uint16_t PICK_CONFIRM_MS     = 500;    // stopped at the first sight: the first on/off pair after this
+                                                 // decides (both its measurements made with the arm still)
 constexpr uint16_t PICK_STUCK_MS       = 400;    // arm going OUT, no encoder pulse this long: stuck
 constexpr uint16_t PICK_PHASE_MAX_MS   = 8000;   // the whole stroke takes ~6 s at PWM 100
 constexpr int16_t  PICK_LIMIT_MARGIN   = 10;     // the pick stops this far inside the OUT limit (the guard in loop() cuts there)

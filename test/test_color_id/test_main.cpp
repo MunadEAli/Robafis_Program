@@ -61,6 +61,35 @@ void test_result_details() {
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.0f, sqrtApprox(4.0f));
 }
 
+// LED method: values are LEDs-on minus LEDs-off means at gain x16, cards 4 cm under the sensor,
+// 30 Nov (tests/results/2026-11-30_color_card_roomlight.csv, run B: no shade).
+static Colour led(float R, float G, float B, float C) {
+    Params p;
+    return classifyLed(p, R, G, B, C).colour;
+}
+
+void test_led_method_cards_at_4cm() {
+    TEST_ASSERT_TRUE(led(3882.0f, 5620.1f, 684.3f, 553.8f) == Colour::Yellow);   // yellow card
+    TEST_ASSERT_TRUE(led(2972.2f, 536.6f, 350.9f, 210.3f) == Colour::Red);       // red card
+    TEST_ASSERT_TRUE(led(3171.0f, 625.1f, 387.6f, 224.5f) == Colour::Red);       // red card, paper shade
+    TEST_ASSERT_TRUE(led(324.5f, 552.8f, 340.3f, 65.0f) == Colour::None);        // black card: no cube colour
+    TEST_ASSERT_TRUE(led(415.7f, 1365.6f, 509.0f, 111.8f) == Colour::None);      // green card: no cube colour
+}
+
+// Blue: no blue card that day. The blue cube's 1 cm fingerprint (mostly its own LED light) must come
+// out blue whatever the brightness: on minus off removes the room light, only the scale changes.
+void test_led_method_blue_cube() {
+    TEST_ASSERT_TRUE(led(279.0f, 865.0f, 1065.0f, 97.0f) == Colour::Blue);
+    TEST_ASSERT_TRUE(led(279.0f * 16, 865.0f * 16, 1065.0f * 16, 97.0f * 16) == Colour::Blue);
+}
+
+// Nothing in front: almost no LED light comes back, whatever its fingerprint.
+void test_led_method_nothing_in_front() {
+    TEST_ASSERT_TRUE(led(279.0f / 4, 865.0f / 4, 1065.0f / 4, 30.0f) == Colour::None);   // below minLedC
+    TEST_ASSERT_TRUE(led(0.0f, 0.0f, 0.0f, 0.0f) == Colour::None);
+    TEST_ASSERT_TRUE(led(5.4f, 11.0f, 9.4f, 1.2f) == Colour::None);                       // black at x1
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_cubes_close_up);
@@ -68,5 +97,8 @@ int main() {
     RUN_TEST(test_two_cm);
     RUN_TEST(test_dark_is_none);
     RUN_TEST(test_result_details);
+    RUN_TEST(test_led_method_cards_at_4cm);
+    RUN_TEST(test_led_method_blue_cube);
+    RUN_TEST(test_led_method_nothing_in_front);
     return UNITY_END();
 }

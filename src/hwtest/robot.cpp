@@ -75,7 +75,10 @@
 // While picking, on every change and 5 times a second:
 //   P,<t ms>,<PREP/REACH/CONFIRM/EXTRA/CLOSE/RETRACT>,<arm pulses from its inner end>,<arm PWM, + = out>,<jaws PWM, + = close>
 // Colour readings (while reaching, or C live):
-//   C,<t ms>,<R>,<G>,<B>,<clear>,<r = R/clear>,<g>,<b>,<NONE/YELLOW/BLUE/RED>,<distance to that fingerprint>,<arm pulses>
+//   C,<t ms>,<R>,<G>,<B>,<clear>,<r = R/clear>,<g>,<b>,<NONE/YELLOW/BLUE/RED/BASELINE/SATURATED>,
+//     <distance to that fingerprint>,<arm pulses>,<clear LEDs on>,<clear LEDs off>
+//   R, G, B, clear = LEDs on minus LEDs off (gain x16): only our own LED light back (minus the pick's
+//   baseline, taken at the start of the reach)
 //
 // Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
 //   whenever a sensor changes, and every 0.5 s anyway.
@@ -1293,7 +1296,10 @@ void updateHome(uint32_t now) {
 
 // ---------- Colour sensor on the gripper (BH1745, I2C; the same set-up as hw_color) ----------
 // Needs a port with I2C (6, 7 or 8): the port's pin 1 HIGH = white LEDs on, pin 2 LOW = powered.
-// Gain x1 and LEDs on, as when the cube fingerprints (config.h) were measured.
+// LED method (cfg::COLOR_GAIN_BITS = x16): while it is wanted (pick reaching, or C live), the LEDs are
+// switched on / off right after each measurement (the chip makes one every 160 ms and says so with the
+// VALID bit), so each new measurement and the one before are an on / off pair: on minus off = only our
+// own LED light back (src/core/color_id.h classifyLed). Otherwise the LEDs stay on.
 static_assert(cfg::COLOR_PORT != cfg::US_PORT && cfg::COLOR_PORT != cfg::LINE_PORT,
               "the colour sensor's port is used by another part: fix the ports in config.h");
 constexpr uint8_t COLOR_REG_SYSTEM_CONTROL = 0x40;
@@ -1305,8 +1311,17 @@ constexpr uint8_t COLOR_REG_MANUFACTURER   = 0x92;
 
 bool            colourOk     = false;
 bool            colourLive   = false;
-uint32_t        lastColourMs = 0;
 colorid::Params colourRefs;
+bool            ledEngine    = false;   // switching the LEDs, reading pairs
+bool            ledNow       = true;    // the LEDs during the measurement running now
+bool            havePrev     = false;
+bool            prevOn       = true;
+uint16_t        prevMeas[4];
+uint32_t        lastPollMs   = 0;
+uint32_t        lastValidMs  = 0;
+bool            validWarned  = false;
+float           ledBase[4]   = {0, 0, 0, 0};   // the pick's baseline (LED light back, nothing in front)
+uint8_t         ledBaseN     = 0;
 
 void colourPower() {   // setup: power and LEDs on (the chip needs a moment before it answers)
     pinMode(cfg::COLOR_POWER_PIN, OUTPUT);
@@ -1319,6 +1334,8 @@ void colourPower() {   // setup: power and LEDs on (the chip needs a moment befo
     colourRefs.none    = {cfg::COLOR_REF_NONE[0], cfg::COLOR_REF_NONE[1], cfg::COLOR_REF_NONE[2]};
     colourRefs.maxDist = cfg::COLOR_MAX_DIST;
     colourRefs.minC    = cfg::COLOR_MIN_C;
+    colourRefs.minLedC    = cfg::COLOR_MIN_LED_C;
+    colourRefs.maxLedDist = cfg::COLOR_MAX_LED_DIST;
 }
 
 bool colourInit() {
@@ -1332,10 +1349,10 @@ bool colourInit() {
     }
     out.print(F("# colour sensor: manufacturer id 0x"));
     out.print(id, HEX);
-    out.println(id == 0xE0 ? F(" (ROHM BH1745, as expected), LEDs on, gain x1") : F(" (unexpected!)"));
+    out.println(id == 0xE0 ? F(" (ROHM BH1745, as expected), gain x16, LEDs on minus off") : F(" (unexpected!)"));
     return i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_SYSTEM_CONTROL, 0xC0)     // reset
         && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL1, 0x00)      // 160 ms per measurement
-        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, 0x10)      // measuring on, gain x1
+        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, 0x10 | cfg::COLOR_GAIN_BITS)   // measuring on
         && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL3, 0x02);     // datasheet: must be 0x02
 }
 
@@ -1349,22 +1366,105 @@ const __FlashStringHelper* colourName(colorid::Colour c) {
     return F("NONE");
 }
 
-// One reading: prints a C line, returns the colour (None if the sensor did not answer).
-colorid::Colour readColour(uint32_t now) {
-    uint8_t b[8];
-    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_DATA, b, sizeof(b))) {
+void ledSet(bool on) {
+    ledNow = on;
+    digitalWrite(cfg::COLOR_LED_PIN, on ? HIGH : LOW);
+}
+
+void ledEngineStart(uint32_t now) {
+    ledEngine   = true;
+    havePrev    = false;
+    ledSet(true);   // the measurement running now may be half on, half off: its pair is skipped below
+    lastValidMs = now;
+    lastPollMs  = now;
+}
+
+void ledEngineStop() {
+    ledEngine = false;
+    ledSet(true);
+}
+
+void ledBaseReset() {
+    for (uint8_t i = 0; i < 4; ++i) ledBase[i] = 0.0f;
+    ledBaseN = 0;
+}
+
+// While the engine runs: when the chip has a new measurement, read it and switch the LEDs for the
+// next one. With the measurement before, that is an on / off pair: returns true and its colour
+// (prints a C line). False: no new pair yet (or the sensor did not answer).
+bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
+    if (now - lastPollMs < cfg::COLOR_POLL_MS) return false;
+    lastPollMs = now;
+    uint8_t m2 = 0;
+    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, &m2, 1)) {
         out.println(F("# colour sensor read failed (cable?): C or 0 retries"));
         colourOk = colourLive = false;
-        return colorid::Colour::None;
+        ledEngineStop();
+        return false;
     }
+    const bool fresh = (m2 & 0x80) != 0;   // VALID: a new measurement since the last look
+    if (!fresh) {
+        if (now - lastValidMs < cfg::COLOR_VALID_WAIT_MS) return false;
+        if (!validWarned) {
+            validWarned = true;
+            out.println(F("# colour: the chip never says VALID, reading by time instead"));
+        }
+    }
+    lastValidMs = now;
+    uint8_t b[8];
+    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_DATA, b, sizeof(b))) return false;
+    const bool thisOn = ledNow;
+    ledSet(!ledNow);   // the next measurement with the LEDs the other way
     uint16_t v[4];
     for (uint8_t i = 0; i < 4; ++i) v[i] = static_cast<uint16_t>(b[2 * i] | (static_cast<uint16_t>(b[2 * i + 1]) << 8));
-    const colorid::Result r = colorid::classify(colourRefs, v[0], v[1], v[2], v[3]);
+    const bool pair = havePrev && prevOn != thisOn;
+    uint16_t on[4], off[4];
+    for (uint8_t i = 0; i < 4; ++i) {
+        on[i]  = thisOn ? v[i] : prevMeas[i];
+        off[i] = thisOn ? prevMeas[i] : v[i];
+        prevMeas[i] = v[i];
+    }
+    const bool first = !havePrev;
+    havePrev = true;
+    prevOn   = thisOn;
+    if (!pair) return false;
+    if (first) return false;
+    bool sat = false;
+    float d[4];
+    for (uint8_t i = 0; i < 4; ++i) {
+        if (on[i] == 0xFFFF) sat = true;
+        d[i] = static_cast<float>(on[i]) - static_cast<float>(off[i]);
+    }
+    // The pick: the first readings once the arm is out a little = the baseline (nothing in front yet).
+    bool baseReading = false;
+    if (picker.wantsColour()) {
+        if (ledBaseN < cfg::COLOR_BASE_READINGS && picker.arm() >= cfg::PICK_LOOK_FROM_PULSES) {
+            for (uint8_t i = 0; i < 4; ++i) ledBase[i] += d[i] / cfg::COLOR_BASE_READINGS;
+            ++ledBaseN;
+            baseReading = true;
+            if (ledBaseN == cfg::COLOR_BASE_READINGS) {
+                out.print(F("# colour: baseline (LED light back with nothing in front) R,G,B,C = "));
+                for (uint8_t i = 0; i < 4; ++i) {
+                    out.print(ledBase[i], 0);
+                    out.print(i < 3 ? ',' : ' ');
+                }
+                out.println(F("- taken off every reading from now on"));
+            }
+        }
+        if (ledBaseN == cfg::COLOR_BASE_READINGS && !baseReading) {
+            for (uint8_t i = 0; i < 4; ++i) d[i] -= ledBase[i];
+        }
+    }
+    for (uint8_t i = 0; i < 4; ++i) {
+        if (d[i] < 0.0f) d[i] = 0.0f;
+    }
+    const colorid::Result r = colorid::classifyLed(colourRefs, d[0], d[1], d[2], d[3]);
+    colour = (sat || baseReading) ? colorid::Colour::None : r.colour;
     out.print(F("C,"));
     out.print(now);
     for (uint8_t i = 0; i < 4; ++i) {
         out.print(',');
-        out.print(v[i]);
+        out.print(d[i], 0);
     }
     out.print(',');
     out.print(r.r, 2);
@@ -1373,12 +1473,28 @@ colorid::Colour readColour(uint32_t now) {
     out.print(',');
     out.print(r.b, 2);
     out.print(',');
-    out.print(colourName(r.colour));
+    if (sat)              out.print(F("SATURATED"));
+    else if (baseReading) out.print(F("BASELINE"));
+    else                  out.print(colourName(r.colour));
     out.print(',');
     out.print(r.dist, 2);
     out.print(',');
-    out.println(armHomed ? armPos() : 0L);
-    return r.colour;
+    out.print(armHomed ? armPos() : 0L);
+    out.print(',');
+    out.print(on[3]);
+    out.print(',');
+    out.println(off[3]);
+    return true;
+}
+
+// Every loop: the engine runs while the pick looks for the cube, or C live is on.
+void updateColour(uint32_t now) {
+    const bool want = colourOk && (colourLive || picker.wantsColour());
+    if (want && !ledEngine) ledEngineStart(now);
+    if (!want && ledEngine) ledEngineStop();
+    if (!ledEngine) return;
+    colorid::Colour c = colorid::Colour::None;
+    if (ledEngineStep(now, c) && picker.wantsColour()) picker.colour(c, now);
 }
 
 // ---------- Pick a cube (0 now, P after each cube line-up, src/core/pick.h) ----------
@@ -1486,7 +1602,7 @@ bool startPick(uint32_t now, bool follow) {
     lastPickMs      = now;
     lastPickPrintMs = now;
     lastPickPhase   = picker.phase();
-    lastColourMs    = now;
+    ledBaseReset();
     pickHomeSeen    = false;
     closeAt         = 0;
     if (holding) out.println(F("# (the jaws open first: the cube they hold drops)"));
@@ -1501,7 +1617,8 @@ bool startPick(uint32_t now, bool follow) {
     out.print(F(" more (X changes it), jaws CLOSE, arm IN"));
     out.println(follow ? F(", then line following again. s or space stops") : F(". s or space stops"));
     out.println(F("# P,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)"));
-    out.println(F("# C,t,R,G,B,clear,r,g,b,colour,distance to its fingerprint,arm pulses"));
+    out.println(F("# C,t,R,G,B,clear (LEDs on minus off),r,g,b,colour,distance to its fingerprint,arm pulses,"
+                  "clear on,clear off"));
     return true;
 }
 
@@ -1559,10 +1676,6 @@ void endPick(uint32_t now) {
 
 void updatePick(uint32_t now) {
     if (!picker.active()) return;
-    if (picker.wantsColour() && colourOk && now - lastColourMs >= cfg::COLOR_PERIOD_MS) {
-        lastColourMs = now;
-        picker.colour(readColour(now), now);
-    }
     if (now - lastPickMs < cfg::PICK_PERIOD_MS) return;
     lastPickMs = now;
     const pick::Out o = picker.update(armOut(), now);
@@ -1905,7 +2018,8 @@ bool handle(char c, uint32_t now) {
         case 'C':
             if (!colourOk) colourOk = colourInit();
             colourLive = colourOk && !colourLive;
-            out.print(colourLive ? F("# colour live ON (C lines, 5 a second)") : F("# colour live OFF"));
+            out.print(colourLive ? F("# colour live ON (LEDs on / off: one C line per measurement, 6 a second)")
+                                 : F("# colour live OFF"));
             desk::endReply(now);
             return true;
         case 'n':
@@ -2080,10 +2194,7 @@ void loop() {
         out.println(usCm(), 1);
     }
 
-    if (colourLive && colourOk && !picker.wantsColour() && now - lastColourMs >= cfg::COLOR_PERIOD_MS) {
-        lastColourMs = now;
-        readColour(now);
-    }
+    updateColour(now);
 
     if (lineLive) {
         const uint8_t s = readLine();
