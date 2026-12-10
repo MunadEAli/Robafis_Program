@@ -191,6 +191,8 @@ constexpr int8_t   ARM_OUT_SIGN     = 1;
 // B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
 // the free outputs are 4A, 4B, 1A, 2A, 3A. Pins from Makeblock's MeMegaPi.cpp (megapi_dc_Port):
 // direction 1, direction 2, PWM (A2 = 56 ... A5 = 59). hw_robot key 6 tries the next one.
+// 10 Dec photo: the gripper plug is in the green terminal under PORT4, and slot 4 has NO driver module
+// yet: nothing can drive it until one (like slots 1-3) is plugged in.
 // Driven with digitalWrite / analogWrite only: Makeblock's MeMegaPiDCMotor class would change the
 // PWM timers the wheels use (unequal wheels again, see setup() in hw_robot).
 constexpr uint8_t  DC_OUT_COUNT = 5;
