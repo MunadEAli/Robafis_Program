@@ -229,6 +229,10 @@ constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it
 constexpr uint8_t  HW_ARM_PWM       = 120;
 constexpr uint8_t  HW_GRIP_PWM      = 120;
 constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the jaws may close on something
+// Fully open -> fully closed took 9 pushes of 300 ms at PWM 120 (Munad, 10 Dec,
+// logs/device-monitor-261210-143219.log) = 2.7 s. One-key full close / open (hw_robot 7 / 8): a bit
+// longer, so it always gets there; on a cube the motor pushes against it for the rest of the time.
+constexpr uint16_t GRIP_FULL_MS     = 3000;
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Wheels desk test (hw_wheels) ----------

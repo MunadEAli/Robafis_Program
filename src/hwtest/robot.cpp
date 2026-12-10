@@ -13,6 +13,7 @@
 //   2 / w   cfg::DRIVE_RIGHT_SLOT (the right wheel, if config.h is right)  +PWM / -PWM
 //   3 / e   cfg::ARM_SLOT (arm, rack): 3 = OUT, e = IN (cfg::ARM_OUT_SIGN)  (short nudge)
 //   4 / 5   gripper jaws CLOSE / OPEN (cfg::GRIP_CLOSE_SIGN): 2-wire DC motor on DC output 4B (short push)
+//   7 / 8   gripper CLOSE / OPEN fully (cfg::GRIP_FULL_MS, timed: no encoder)
 //   6       gripper keys: try the NEXT DC output (4A 4B 3A 2A 1A), with one short + push on it
 //   (arm and gripper: their own PWM, cfg::HW_ARM_PWM / HW_GRIP_PWM, not the a / d / m speed)
 // Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
@@ -1101,9 +1102,9 @@ void gripRun(int16_t p) {   // + / - = the output's two directions (raw), 0 = of
     gripPwmNow = p;
 }
 
-void gripPush(int16_t p, uint32_t now) {
+void gripPush(int16_t p, uint16_t ms, uint32_t now) {
     gripRun(p);
-    gripStopMs = now + cfg::HW_GRIP_MS;
+    gripStopMs = now + ms;
     out.print(F("# gripper "));
     if (gripOut == cfg::GRIP_DC_OUT) {   // the output it is on: say which way the jaws go
         out.print((p > 0) == (cfg::GRIP_CLOSE_SIGN > 0) ? F("CLOSE ") : F("OPEN "));
@@ -1111,7 +1112,7 @@ void gripPush(int16_t p, uint32_t now) {
     if (p > 0) out.print('+');
     out.print(p);
     out.print(F(" for "));
-    out.print(cfg::HW_GRIP_MS);
+    out.print(ms);
     out.print(F(" ms on DC output "));
     out.print(cfg::DC_OUT_NAME[gripOut]);
     desk::endReply(now);
@@ -1136,7 +1137,7 @@ void printHelp() {
     out.print(F(" (right wheel?) +/-, 3/e slot "));
     out.print(cfg::ARM_SLOT);
     out.println(F(" arm OUT / IN (short pushes)"));
-    out.print(F("# 4 gripper CLOSE, 5 OPEN (short pushes) on DC output "));
+    out.print(F("# 4 gripper CLOSE, 5 OPEN (short pushes), 7 CLOSE fully, 8 OPEN fully, on DC output "));
     out.print(cfg::DC_OUT_NAME[gripOut]);
     out.println(F(", 6 = try the next DC output (4A 4B 3A 2A 1A) with one + push"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
@@ -1245,15 +1246,17 @@ bool handle(char c, uint32_t now) {
         case 'w': start(0, -p, 0, cfg::HW_RUN_MS, now); return true;
         case '3': start(0, 0,  cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // OUT
         case 'e': start(0, 0, -cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now); return true;   // IN
-        case '4': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, now); return true;   // CLOSE
-        case '5': gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, now); return true;   // OPEN
+        case '4': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // CLOSE a bit
+        case '5': gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // OPEN a bit
+        case '7': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::GRIP_FULL_MS, now); return true;  // CLOSE fully
+        case '8': gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::GRIP_FULL_MS, now); return true;  // OPEN fully
         case '6':   // which DC output is the gripper on? the next one, with a short + push to see
             gripStop();
             gripOut = (gripOut + 1) % cfg::DC_OUT_COUNT;
             out.print(F("# gripper keys now on DC output "));
             out.print(cfg::DC_OUT_NAME[gripOut]);
             out.println(F(" (if the jaws move now, tell me this name)"));
-            gripPush(cfg::HW_GRIP_PWM, now);
+            gripPush(cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now);
             return true;
         case 'f': start( p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
         case 'b': start(-p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
