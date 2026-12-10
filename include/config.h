@@ -252,6 +252,11 @@ constexpr uint16_t FOLLOW_RESCUE2_MS     = 400;
 constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
 constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
 constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 3;      // 20 s (Munad, 4 Dec)
+// Line-following speeds (m key cycles them; a / d still step by HW_PWM_STEP). PWM request; with the
+// speed control on, 140 = about 24 cm/s and a scan reading every 1.2 cm. The cube scan and the
+// steering were tuned at 140 (9-10 Dec); slower = more scan readings per cm of the deposit.
+constexpr uint8_t  FOLLOW_SPEED_CHOICES = 4;
+constexpr uint8_t  FOLLOW_SPEED_PWM[FOLLOW_SPEED_CHOICES] = {140, 120, 100, 80};
 // Stops that keep the robot from wandering around the arena:
 constexpr uint16_t FOLLOW_LOST_MS      = 800;    // both eyes white this long: line lost (plan: 10 cm)
 constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: not a 1 cm line (plan: 1.5 cm)

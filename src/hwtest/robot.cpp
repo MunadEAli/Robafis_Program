@@ -16,7 +16,8 @@
 // Other: a faster  d slower  z encoders to 0  p status  v version  h help
 // Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
 // Line following (src/core/line_follow.h): g go = search the line, then follow its edge
-//   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong   (speed = a/d)
+//   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong
+//   m speed: cycles cfg::FOLLOW_SPEED_PWM (140 -> 120 -> 100 -> 80 -> 140); a / d step by 20
 // Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
 //   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
 // Cube scan (src/core/scan.h): o on/off. While line following, the side ultrasonic reads every
@@ -923,6 +924,13 @@ void printHelp() {
     out.println(F("# s or space STOP, a faster, d slower, z encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
     out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
+    out.print(F("# m speed "));
+    for (uint8_t i = 0; i < cfg::FOLLOW_SPEED_CHOICES; ++i) {
+        out.print(cfg::FOLLOW_SPEED_PWM[i]);
+        out.print(F(" -> "));
+    }
+    out.print(cfg::FOLLOW_SPEED_PWM[0]);
+    out.println(F(" (line following and f b l r; a / d step by 20)"));
     out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
     out.println(F("# o cube scan on/off while line following (ultrasonic: stops at a cube)"));
     out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
@@ -948,6 +956,23 @@ void printStatus(uint32_t now) {
     out.print(steerIdx + 1);
     out.println();
     printTrims();
+    desk::endReply(now);
+}
+
+// The speed used by line following and f b l r, and what it means on the floor (with the speed
+// control on, the wheels turn at the asked speed whatever the battery).
+void printSpeed(uint32_t now) {
+    const float cmPerS = speedPwm * cfg::SPEED_PPS_PER_PWM * cfg::DRIVE_CM_PER_PULSE;
+    out.print(F("# speed PWM "));
+    out.print(speedPwm);
+    out.print(F(" of 255: about "));
+    out.print(cmPerS, 0);
+    out.print(F(" cm/s, a scan reading every "));
+    out.print(cmPerS * cfg::SCAN_PERIOD_MS / 1000.0f, 1);
+    out.print(F(" cm (scan and steering tuned at PWM "));
+    out.print(cfg::FOLLOW_SPEED_PWM[0]);
+    out.print(follower.active() ? F("). Line following keeps its speed until the next g")
+                                : F("). Used by the next g / f b l r"));
     desk::endReply(now);
 }
 
@@ -1016,11 +1041,20 @@ bool handle(char c, uint32_t now) {
         case 'd':   // slower
             if (c == 'a') speedPwm = (speedPwm > 255 - cfg::HW_PWM_STEP) ? 255 : speedPwm + cfg::HW_PWM_STEP;
             else speedPwm = (speedPwm < cfg::HW_PWM_MIN + cfg::HW_PWM_STEP) ? cfg::HW_PWM_MIN : speedPwm - cfg::HW_PWM_STEP;
-            out.print(F("# speed PWM "));
-            out.print(speedPwm);
-            out.print(F(" of 255"));
-            desk::endReply(now);
+            printSpeed(now);
             return true;
+        case 'm': {   // the next slower speed of FOLLOW_SPEED_PWM, after the slowest back to the fastest
+            uint8_t next = cfg::FOLLOW_SPEED_PWM[0];
+            for (uint8_t i = 0; i < cfg::FOLLOW_SPEED_CHOICES; ++i) {
+                if (cfg::FOLLOW_SPEED_PWM[i] < speedPwm) {
+                    next = cfg::FOLLOW_SPEED_PWM[i];
+                    break;
+                }
+            }
+            speedPwm = next;
+            printSpeed(now);
+            return true;
+        }
         case 'z':
             endAlign(now, F("encoders set to 0"));   // its position is counted from the encoders
             noInterrupts();
