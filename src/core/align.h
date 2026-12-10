@@ -17,6 +17,8 @@
 //      last slowZoneCm, and cut the power when the robot is "coast" short of the target, since it
 //      rolls on about that much. Back to 1. Every cut happens at the same slow speed, so the coast is
 //      about the same each time: it is learned from each move (how far the robot rolled after the cut).
+// Any position along one axis works: the "Cm" settings are then in that unit. hw_robot also uses it
+// in DEGREES to turn the robot on the spot back to the line's direction (position = heading).
 // Safety: at most maxMoves moves, timeoutMs in all, and never a target more than maxCm away. If the
 // robot does not move (PWM too low for the motors, or stuck), the PWM goes up by boostPwm every
 // stallMs, up to maxPwm.

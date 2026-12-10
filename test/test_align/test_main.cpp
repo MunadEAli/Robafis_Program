@@ -164,8 +164,35 @@ void test_too_many_moves() {
     TEST_ASSERT_EQUAL_UINT8(2, a.moves());
 }
 
+// Used in degrees to straighten the robot (hw_robot): finer settings, the same logic. Pointing
+// 6 deg right of the line (heading -6), turn back to within 1 deg.
+void test_straighten_in_degrees() {
+    Params p;
+    p.toleranceCm = 1.0f;
+    p.movePwm     = 80;
+    p.slowPwm     = 70;
+    p.slowZoneCm  = 4.0f;
+    p.coastCm     = 1.0f;
+    p.minMoveCm   = 0.3f;
+    p.stillCm     = 0.2f;
+    p.maxCm       = 20.0f;
+    SimRobot r;                               // here pos = heading, deg
+    r.pos = -6.0f;
+    Aligner a(p);
+    a.start(0.0f, r.pos, 0);
+    run(a, r, 0);
+    TEST_ASSERT_TRUE(a.state() == State::Done);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 0.0f, r.pos);
+    TEST_ASSERT_TRUE(a.moves() >= 1);
+    // 25 deg off: the line's direction must be wrong, it does not turn
+    Aligner b(p);
+    b.start(0.0f, -25.0f, 0);
+    TEST_ASSERT_TRUE(b.why() == Why::TooFar);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_straighten_in_degrees);
     RUN_TEST(test_rolls_past_then_backs_up);
     RUN_TEST(test_target_ahead_goes_forward);
     RUN_TEST(test_already_there_after_rolling);

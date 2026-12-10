@@ -100,6 +100,25 @@ constexpr uint8_t  ALIGN_MAX_MOVES    = 5;      // then give up (and say so)
 constexpr uint16_t ALIGN_TIMEOUT_MS   = 6000;
 constexpr float    ALIGN_MAX_CM       = 12.0f;  // a target farther than this is a mistake: don't move
 
+// ---------- Straighten after the line-up (hw_robot key y; same src/core/align.h, in degrees) ----------
+// The robot zig-zags on the line's edge, so it stops a few degrees off the line, and the arm reaches
+// ~18 cm sideways: 5 deg off = the jaws ~1.6 cm along the line. 10 Dec logs (wheel requests): up to
+// ~8 deg at the stop, mostly turned right = jaws ahead. The line's direction = the robot's mean
+// heading (wheel encoders) over the last 1.5 s of following; the robot turns on the spot back to it.
+constexpr bool     STRAIGHTEN_DEFAULT   = true;
+constexpr uint8_t  LINE_DIR_PERIOD_MS   = 50;     // a heading sample while following...
+constexpr uint8_t  LINE_DIR_SAMPLES     = 30;     // ...the line's direction = the mean of the last 30 (1.5 s)
+constexpr uint8_t  LINE_DIR_MIN_SAMPLES = 6;      // fewer (followed too briefly): don't straighten
+constexpr uint16_t LINE_DIR_SKIP_MS     = 500;    // not the first 0.5 s after the line is found (still turning onto it)
+constexpr float    TURN_TOLERANCE_DEG   = 1.0f;   // close enough (1 deg = 0.3 cm at the jaws 18 cm away)
+constexpr int16_t  TURN_PWM             = 80;     // turning on the spot: left wheel -PWM, right +PWM...
+constexpr int16_t  TURN_SLOW_PWM        = 70;     // ...this for the last TURN_SLOW_ZONE_DEG
+constexpr float    TURN_SLOW_ZONE_DEG   = 4.0f;
+constexpr float    TURN_COAST_DEG       = 1.0f;   // first guess of the turn-on after a cut (then learned)
+constexpr float    TURN_MIN_MOVE_DEG    = 0.3f;
+constexpr float    TURN_STILL_DEG       = 0.2f;   // less than 1 encoder pulse (0.24 deg) in ALIGN_STILL_MS: stopped
+constexpr float    TURN_MAX_DEG         = 20.0f;  // more off than this: the line's direction must be wrong, don't turn
+
 // ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
 // Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
 // (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
