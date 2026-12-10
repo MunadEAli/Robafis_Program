@@ -1861,7 +1861,7 @@ bool handle(char c, uint32_t now) {
                 biasSum  = 0.0f;
                 out.print(F("# IMU: calibrating, keep the robot STILL for 2 s"));
             } else {
-                out.print(F("# IMU not found"));
+                out.print(F("# IMU not found (colour sensor live is capital C)"));
             }
             desk::endReply(now);
             return true;
