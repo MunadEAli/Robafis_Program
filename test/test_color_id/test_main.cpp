@@ -90,6 +90,58 @@ void test_led_method_nothing_in_front() {
     TEST_ASSERT_TRUE(led(5.4f, 11.0f, 9.4f, 1.2f) == Colour::None);                       // black at x1
 }
 
+// Background mix: D and the background are R, G, B, C (LEDs on minus off, x16) from the robot,
+// 10 Dec evening (logs/device-monitor-261210-165556.log; D = the printed value + the baseline that
+// was taken off it). The pick took the background from the first readings of each reach.
+static MixResult mix(float R, float G, float B, float C, float bR, float bG, float bB, float bC) {
+    Params p;
+    const float D[4]  = {R, G, B, C};
+    const float bg[4] = {bR, bG, bB, bC};
+    return classifyMix(p, D, bg);
+}
+
+// Blue: the cube hides part of the background, so subtracting it gave R and G below zero.
+void test_mix_blue_cube_hides_the_background() {
+    TEST_ASSERT_TRUE(mix(2299, 4979, 5592, 489, 1609, 4862, 3597, 259).colour == Colour::Blue);
+    TEST_ASSERT_TRUE(mix(2355, 5107, 5375, 439, 1609, 4862, 3597, 259).colour == Colour::Blue);
+    TEST_ASSERT_TRUE(mix(3869, 5587, 4953, 433, 3869, 5587, 3748, 203).colour == Colour::Blue);
+    const MixResult r = mix(2299, 4979, 5592, 489, 1609, 4862, 3597, 259);
+    TEST_ASSERT_TRUE(r.share < 0.7f);      // much of the background hidden
+    TEST_ASSERT_TRUE(r.cubeC > 200.0f);
+}
+
+void test_mix_yellow_and_red() {
+    TEST_ASSERT_TRUE(mix(6504, 10182, 3498, 819, 4601, 7277, 3498, 541).colour == Colour::Yellow);
+    TEST_ASSERT_TRUE(mix(8371, 12013, 3498, 1030, 4601, 7277, 3498, 541).colour == Colour::Yellow);
+    TEST_ASSERT_TRUE(mix(9625, 3630, 2163, 732, 2070, 2779, 1790, 255).colour == Colour::Red);
+    TEST_ASSERT_TRUE(mix(8453, 3780, 2483, 680, 2070, 2779, 1790, 255).colour == Colour::Red);
+    TEST_ASSERT_TRUE(mix(5143, 3962, 2526, 493, 2070, 2779, 1790, 255).colour == Colour::Red);   // cube + background
+}
+
+void test_mix_background_alone_is_none() {
+    const MixResult r = mix(3536, 5742, 3783, 471, 3536, 5742, 3783, 471);
+    TEST_ASSERT_TRUE(r.colour == Colour::None);
+    TEST_ASSERT_TRUE(r.cubeC < 1.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f, r.share);
+}
+
+void test_mix_unclear_is_none() {
+    // yellow and blue fit about as well (the cube's edge, far): none
+    TEST_ASSERT_TRUE(mix(3869, 5587, 3748, 563, 3869, 5587, 3748, 203).colour == Colour::None);
+    TEST_ASSERT_TRUE(mix(2957, 5415, 4659, 552, 1609, 4862, 3597, 259).colour == Colour::None);
+    // a little more red than the background, but too little light for a cube
+    TEST_ASSERT_TRUE(mix(2889, 4931, 3911, 463, 1609, 4862, 3597, 259).colour == Colour::None);
+}
+
+// No background (all 0): a plain fingerprint fit (the 30 Nov cards at 4 cm, x16).
+void test_mix_without_background() {
+    TEST_ASSERT_TRUE(mix(3882.0f, 5620.1f, 684.3f, 553.8f, 0, 0, 0, 0).colour == Colour::Yellow);
+    TEST_ASSERT_TRUE(mix(2972.2f, 536.6f, 350.9f, 210.3f, 0, 0, 0, 0).colour == Colour::Red);
+    TEST_ASSERT_TRUE(mix(279.0f * 16, 865.0f * 16, 1065.0f * 16, 97.0f * 16, 0, 0, 0, 0).colour == Colour::Blue);
+    TEST_ASSERT_TRUE(mix(324.5f, 552.8f, 340.3f, 65.0f, 0, 0, 0, 0).colour == Colour::None);   // black card
+    TEST_ASSERT_TRUE(mix(0, 0, 0, 0, 0, 0, 0, 0).colour == Colour::None);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_cubes_close_up);
@@ -98,6 +150,11 @@ int main() {
     RUN_TEST(test_dark_is_none);
     RUN_TEST(test_result_details);
     RUN_TEST(test_led_method_cards_at_4cm);
+    RUN_TEST(test_mix_blue_cube_hides_the_background);
+    RUN_TEST(test_mix_yellow_and_red);
+    RUN_TEST(test_mix_background_alone_is_none);
+    RUN_TEST(test_mix_unclear_is_none);
+    RUN_TEST(test_mix_without_background);
     RUN_TEST(test_led_method_blue_cube);
     RUN_TEST(test_led_method_nothing_in_front);
     return UNITY_END();

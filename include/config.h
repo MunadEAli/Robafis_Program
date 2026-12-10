@@ -162,10 +162,15 @@ constexpr float    COLOR_MIN_LED_C     = 40.0f;  // less LED light back (clear, 
 constexpr float    COLOR_MAX_LED_DIST  = 3.5f;   // farther from every cube fingerprint: not a cube
 constexpr uint8_t  COLOR_POLL_MS       = 5;      // ask the chip "new measurement?" (VALID bit) this often
 constexpr uint16_t COLOR_VALID_WAIT_MS = 250;    // no VALID for this long: read anyway (160 ms per measurement)
-// The pick's baseline: the LED light back while nothing is in front yet (from the gripper's own parts,
-// e.g. Makeblock's blue metal, lit by the sensor's LEDs), averaged over the first readings of the reach
-// (once the arm is PICK_LOOK_FROM_PULSES out) and taken off every reading after.
+// The BACKGROUND: the LED light back while nothing is in front yet (on the desk R, G, B, C about 3500,
+// 5700, 3700, 500: as much as a cube), averaged over the first readings of the reach (once the arm is
+// PICK_LOOK_FROM_PULSES out), or of C live. It is NOT taken off: a cube in front hides part of it, and
+// subtracting it lost blue (10 Dec evening). Each reading is fitted as part background + a cube colour
+// (color_id.h classifyMix); the limits below were set on that day's log (blue, yellow, red picks).
 constexpr uint8_t  COLOR_BASE_READINGS = 2;
+constexpr float    COLOR_MAX_MIX_ERR   = 0.12f;  // worse fit (relative error) = not a cube (cubes 0.01-0.11)
+constexpr float    COLOR_MIN_MIX_RATIO = 1.8f;   // the next colour must fit this many times worse (cubes 1.9+)
+constexpr float    COLOR_MIN_CUBE_C    = 120.0f; // less clear light from the cube = not one (cubes 120-1600)
 
 // ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
 // 9 Dec 2026 (Munad): moved from port 6 to port 5, where it did NOT answer (port 5 has no I2C wires).
