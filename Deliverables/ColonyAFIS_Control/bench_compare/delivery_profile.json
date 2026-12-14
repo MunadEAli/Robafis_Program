@@ -1,0 +1,23 @@
+{
+  "gyro_z_sign": null,
+  "sonar_port": 6,
+  "wheel_radius_mm": 32,
+  "wheel_track_mm": 128,
+  "wheel_ticks_per_rev": 373.36,
+  "rack_stroke_mm": null,
+  "rack_ticks_out": null,
+  "sonar_left_mm": null,
+  "jaw_home_left_mm": null,
+  "sonar_to_jaws_forward_mm": null,
+  "rack_pwm_to_encoder_sign": null,
+  "rack_pwm_cap": null,
+  "jaw_pwm_cap": null,
+  "empty_rgb_over_clear": null,
+  "colour_tolerance": null,
+  "dc_jaws_4b_confirmed": false,
+  "geometry_verified": false,
+  "jaw_close_ms": null,
+  "jaw_open_ms": null,
+  "optical_to_jaws_mm": null,
+  "sonar_max_mm": null
+}

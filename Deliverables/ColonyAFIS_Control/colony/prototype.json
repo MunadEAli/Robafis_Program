@@ -1,0 +1,22 @@
+{
+ "status":"Simulation only. No physical commissioning implied. mm, ms, kg, rad, PWM magnitude. Axle projection X forward Y left Z up.",
+ "geometry":{"radius_mm":32,"track_mm":128,"tyre_mm":16,"jaw_x_mm":80,"jaw_home_mm":83,"tail_home_mm":-177,"sonar_lead_mm":80,"sonar_left_mm":66,"eye_x_mm":120,"eye_y_mm":-13,"spacing_mm":10,"eye_z_mm":15,"camera_z_mm":40,"photo_optical_mm":30,"rehearsal_optical_mm":0,"battery_x_mm":-64},
+ "axis":{"stroke_mm":142.857,"ticks":800,"pps100":145,"jaw_ms":2700,"jaw_pwm":120,"wheel_cap":16,"shaft_ticks":373.36,"external":[1,1]},
+ "route":{"start":[143,440],"pivot_y":199,"stage_x":231,"scan_y":177,"end_scan_x":95,"drop_y":235,"habitat":[225,375]},
+ "mass":{"frame":0.29,"pack":0.17,"electronics":0.09,"upper":0.09,"lower":0.09,"rack_motor":0.08,"slider":0.068,"pad":0.008,"wheel":0.035,"cube":0.020},
+ "contact":{"tyre":0.95,"support":0.025,"pad":1.8,"slip":0.001},
+ "plant":{"tau_ms":32,"stop_ms":22,"start_ms":6,"reversal_ms":12,"dead_pwm":4,"power":1.0,"loaded_voltage":null,"nominal_V":7.2,"label_rpm":185,"label_V":9,"internal_ratio":46},
+ "eyes":{"spot_mm":3,"enter":0.65,"leave":0.56,"period_ms":10,"latency_ms":10},
+ "echo":{"period_ms":50,"max_mm":220,"edge_mm":38,"drop":0.02,"seed":2612},
+ "light":{"background":[3500,5700,3700,500],"gain":16,"integration_ms":160,"blue_leak":0},
+ "provenance":{
+ "geometry":"Photos 01-06 estimates low confidence except 9 Dec arena eye record medium and team sonar lead medium. D64 legacy vs ruler D60 unresolved. 295 mm estimated span, stow assumed. 0 optical requires relocating pickup sensor. 30 reported.",
+ "axis":"Team 10 Dec, medium pps and unloaded time. USB guard 800 from marked stow. Assumed 5.6 ticks/mm, gear ratios and Webots cap low confidence.",
+ "mass/contact":"Assumed component masses and friction. No scale or coast tests. Cube size per CDC.",
+ "route":"Proposed axle marks from D2 and Habitat centres on existing map. Re-survey before use.",
+ "plant":"Nameplate and six cells photos, nominal series only. Delay and voltage factor provisional. Direct gains from drive_profile.json. Alternate historical response from 9 Dec telemetry.",
+ "eyes":"P5 S2 left S1 right black low. Thresholds, footprint and lag assumptions enabling observed white gap.",
+ "echo":"Nov27 sweeps, Dec9-10 mobile sample and width records. Edge maximum empirical, dropout assumed.",
+ "light":"Desk background in color_id.h and Nov30 cube fingerprints. Integration from BH1745 code. Optical coupling assumed."
+ }
+}

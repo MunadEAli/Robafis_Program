@@ -1,0 +1,2258 @@
+// Robot test (assembled robot, 30 Nov 2026): motors, encoders, ultrasonic, line follower and IMU,
+// the first line following (4 Dec 2026), and picking a cube with the arm, gripper and colour sensor
+// (10 Dec 2026).
+//
+//   Upload:  pio run -e hw_robot -t upload      (battery pack ON: USB alone cannot turn the motors)
+//   Monitor: pio device monitor -e hw_robot
+//
+// SAFETY: every motor command stops by itself (wheels after cfg::HW_RUN_MS, the arm after
+// cfg::HW_NUDGE_MS, the gripper after cfg::HW_GRIP_MS). s or the space bar stops everything at once.
+// Works from the phone too.
+//
+// Single motors, raw direction (to find out which way is which; the sign settings are NOT used):
+//   1 / q   cfg::DRIVE_LEFT_SLOT  (the left wheel, if config.h is right)   +PWM / -PWM
+//   2 / w   cfg::DRIVE_RIGHT_SLOT (the right wheel, if config.h is right)  +PWM / -PWM
+//   3 / e   bounded rack moves, software margins require reference 9.
+//   9       confirm the rack reference with everything stopped.
+//   4 / 5   bounded close/open jogs once the jaw reference is known.
+//   7 / 8   close/open within the estimated remaining travel.
+//   6       confirm jaws physically open. O = supervised 100 ms opening recovery pulse.
+// Whole robot (uses cfg::DRIVE_LEFT_SIGN / DRIVE_RIGHT_SIGN):
+//   f forward   b backward   l spin left   r spin right
+// Other: a faster  d slower  z wheel encoders to 0  p status  v version  h help
+// Sensors: u ultrasonic live  n line follower live  i IMU live  c IMU calibrate (also by itself at start)
+// Line following (src/core/line_follow.h): g go = search the line, then follow its edge
+//   t run time 3/5/10/20 s   x steering 1 smooth / 2 medium / 3 strong
+//   m speed: cycles cfg::FOLLOW_SPEED_PWM (140 -> 120 -> 100 -> 80 -> 140); a / d step by 20
+// Wheel speed control (src/core/wheel_speed.h): k on/off. On: f b l r and line following drive each
+//   wheel to the asked speed with its encoder; the learned trims are printed when a move ends.
+// Cube scan (src/core/scan.h): o on/off. While line following, the side ultrasonic reads every
+//   cfg::SCAN_PERIOD_MS; the width an object shows while the robot drives past, and its distance,
+//   tell a cube from the other robot. A CUBE stops the robot; anything else is reported and
+//   following goes on (FAR = too far for the arm, never a cube).
+// Gripper line-up (src/core/align.h): j on/off. After a CUBE the robot drives (encoders, plain PWM)
+//   until the middle of the jaws, cfg::GRIP_BEHIND_US_CM behind the ultrasonic, is level with the
+//   cube's middle: it waits until it has stopped rolling, then moves slowly back or forward, cutting
+//   the power a little early (the roll-on, learned), until it is within cfg::ALIGN_TOLERANCE_CM.
+//   Then (y on/off) it STRAIGHTENS: turns on the spot back to the line's direction (its mean heading,
+//   wheel encoders, over the last 1.5 s of following), and CHECKS the line-up again. Each cube stop
+//   is numbered (#1, #2...) so a ruler result can be given for each.
+// Pick (src/core/pick.h, src/core/color_id.h): P on/off = after each cube line-up; 0 = pick NOW from
+//   where the robot stands. Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor
+//   sees a cube colour (it stops and looks again, still), 3 cm more out (the sensor is ~3 cm ahead of
+//   the jaws' middle; X cycles 2/3/4/5 cm), jaws CLOSE, arm IN, then line following again
+//   (after a cube stop). While it holds a cube, line following goes past other cubes.
+//   C = colour sensor live on/off.
+//
+// While a motor runs, 10 lines a second:
+//   E,<t ms>,<pwm1>,<pwm2>,<pwm3>,<enc1>,<enc2>,<enc3>,<speed1>,<speed2>,<speed3>
+//     enc = encoder pulses since the last z, speed = pulses per second
+// When it stops:
+//   T,<ran ms>,<pulses 1>,<pulses 2>,<pulses 3>     pulses gained during this run
+//   # turned <deg> deg (IMU)                         heading change during the run, + = left
+//
+// While line following, on every change and 10 times a second:
+//   L,<t ms>,<SEARCH or place>,<left eye>,<right eye>,<pwm left>,<pwm right>,<heading>
+//     place = EDGE (wanted eye black), WHITE, BOTH_BLACK, CROSSED (other eye black),
+//     WHITE_AFTER_CROSS; eyes B = black, W = white
+// When it ends:
+//   R,<result>,<edge>,<follow ms>,<ms white>,<ms edge>,<ms both black>,<ms crossed>,<ms white after cross>,
+//     <pulses left>,<pulses right>,<turned deg since g>
+// Ultrasonic live: U,<t ms>,<cm>   (0 = no echo within cfg::US_MAX_CM)
+// While line following with the cube scan on:
+//   U,<t ms>,<cm>,<x cm travelled since following began>,<heading deg from the wheel encoders, + = left>
+//   and when an object has passed:
+//   O,<t ms>,<NOISE/CUBE/OBSTACLE/ROBOT/FAR>,<width seen cm>,<core width cm>,<distance cm>,
+//     <x first cm>,<x last cm>,<readings>,<1 = faint start>
+//   core width = without the readings more than cfg::SCAN_CORE_BAND_CM beyond the distance
+// While lining the gripper up, on every change and 10 times a second:
+//   A,<t ms>,<SETTLE/MOVE/DONE/FAILED>,<x cm>,<target x cm>,<to go cm, + = forward>,<PWM request>
+// While straightening:
+//   S,<t ms>,<SETTLE/MOVE/DONE/FAILED>,<heading deg>,<line's direction deg>,<to go deg, + = left>,<PWM request>
+// While picking, on every change and 5 times a second:
+//   P,<t ms>,<PREP/REACH/CONFIRM/EXTRA/CLOSE/RETRACT>,<arm pulses from its inner end>,<arm PWM, + = out>,<jaws PWM, + = close>
+// Colour readings (while reaching, or C live):
+//   C,<t ms>,<R>,<G>,<B>,<clear>,<r = R/clear>,<g>,<b>,<NONE/YELLOW/BLUE/RED/BACKGROUND/UNSURE/SATURATED>,
+//     <best fitting colour>,<its fit error>,<the next colour's>,<cube clear light>,<background share>,
+//     <arm pulses>,<clear LEDs on>,<clear LEDs off>
+//   R, G, B, clear = LEDs on minus LEDs off (gain x16): only our own LED light back. The first readings
+//   (BACKGROUND) are what comes back with nothing in front; every later reading is fitted as part of
+//   that background + a cube colour (src/core/color_id.h classifyMix). UNSURE = read by time, not VALID
+//
+// Line follower (n live on/off): N,<t ms>,<S1>,<S2>   0 = black, 1 = white. A line is printed at once
+//   whenever a sensor changes, and every 0.5 s anyway.
+// IMU (i live on/off, c = calibrate: keep it still 2 s, then heading = 0):
+//   G,<t ms>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>,<heading>   acceleration in g, turn rates in deg/s,
+//   heading = gz minus its bias, added up over time (deg, + = turning left seen from above)
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <MeMegaPi.h>
+#include "config.h"
+#include "core/align.h"
+#include "core/color_id.h"
+#include "core/line_follow.h"
+#include "core/pick.h"
+#include "core/scan.h"
+#include "core/wheel_speed.h"
+#include "desk_io.h"
+
+namespace {
+
+Print& out = desk::out();
+
+constexpr uint8_t N = 3;   // encoder motors: left wheel, right wheel, arm (slot 3). Gripper: see below
+// The library's motor objects can't be copied, so three objects and a table of pointers.
+MeEncoderOnBoard motorLeft(cfg::DRIVE_LEFT_SLOT);
+MeEncoderOnBoard motorRight(cfg::DRIVE_RIGHT_SLOT);
+MeEncoderOnBoard motorArm(cfg::ARM_SLOT);
+MeEncoderOnBoard* const motor[N] = {&motorLeft, &motorRight, &motorArm};
+
+// Encoder interrupts: channel A rising, channel B gives the direction (Makeblock's own example).
+template <uint8_t I>
+void onEncoder() {
+    if (digitalRead(motor[I]->getPortB()) == 0) motor[I]->pulsePosMinus();
+    else                                        motor[I]->pulsePosPlus();
+}
+
+long readPulses(uint8_t i) {
+    noInterrupts();                      // a long is 4 bytes: don't read it half-updated
+    const long p = motor[i]->getPulsePos();
+    interrupts();
+    return p;
+}
+
+// The arm's encoder at its inner end (0). No homing: driving the arm into that end damages the rack.
+// 0 = where the arm is at start-up or at key 9 ("the arm is in now"), and moves along whenever the
+// arm goes farther in (e, loop()). The pick stops cfg::ARM_IN_STOP_PULSES + margin before it.
+long armZero = 0;
+bool armReferenced = false;
+bool jawsReferenced = false;
+long armPos() { return (readPulses(2) - armZero) * cfg::ARM_OUT_SIGN; }   // pulses from the inner end, + = out
+
+// ---------- Line follower ----------
+bool     lineLive    = false;
+uint8_t  lastLine    = 0xFF;
+uint32_t lastLineMs  = 0;
+
+uint8_t readLine() {
+    return (digitalRead(cfg::LINE_PIN_S1) << 1) | digitalRead(cfg::LINE_PIN_S2);
+}
+
+// The same two sensors as the robot's left and right eye (0 on the pin = black).
+linefollow::Eyes readEyes() {
+    const bool s1Black = digitalRead(cfg::LINE_PIN_S1) == LOW;
+    const bool s2Black = digitalRead(cfg::LINE_PIN_S2) == LOW;
+    return cfg::LINE_S1_IS_LEFT ? linefollow::Eyes{s1Black, s2Black} : linefollow::Eyes{s2Black, s1Black};
+}
+
+// ---------- Line following (g) ----------
+linefollow::Follower follower;
+uint8_t  steerIdx          = cfg::FOLLOW_STEER_DEFAULT;
+uint8_t  runIdx            = cfg::FOLLOW_RUN_DEFAULT;
+uint32_t lastFollowMs      = 0;
+uint32_t lastFollowPrintMs = 0;
+linefollow::Phase lastPhase = linefollow::Phase::Idle;
+linefollow::Place lastPlace = linefollow::Place::OffNear;
+long     followEnc0[2]     = {0, 0};
+float    followHeading0    = 0.0f;
+
+// ---------- IMU (MPU-6050) ----------
+constexpr uint8_t MPU_PWR_MGMT_1   = 0x6B;
+constexpr uint8_t MPU_CONFIG       = 0x1A;
+constexpr uint8_t MPU_GYRO_CONFIG  = 0x1B;
+constexpr uint8_t MPU_ACCEL_CONFIG = 0x1C;
+constexpr uint8_t MPU_ACCEL_XOUT_H = 0x3B;   // 14 bytes: ax ay az temp gx gy gz, big-endian
+constexpr uint8_t MPU_WHO_AM_I     = 0x75;
+
+bool     imuOk       = false;
+bool     imuLive     = false;
+uint32_t lastImuMs   = 0;
+uint32_t lastImuPrintMs = 0;
+int16_t  imuRaw[7];
+float    gyroBiasZ   = 0.0f;   // deg/s
+float    headingDeg  = 0.0f;
+uint16_t biasLeft    = 0;      // > 0 while calibrating
+float    biasSum     = 0.0f;
+
+// I2C: the IMU and the colour sensor share the bus (ports 6, 7 and 8), each at its own address.
+bool i2cWrite(uint8_t addr, uint8_t reg, uint8_t v) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    Wire.write(v);
+    return Wire.endTransmission() == 0;
+}
+
+bool i2cRead(uint8_t addr, uint8_t reg, uint8_t* buf, uint8_t n) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(addr, n) != n) return false;
+    for (uint8_t i = 0; i < n; ++i) buf[i] = Wire.read();
+    return true;
+}
+
+bool mpuWrite(uint8_t reg, uint8_t v) { return i2cWrite(cfg::IMU_I2C_ADDR, reg, v); }
+bool mpuRead(uint8_t reg, uint8_t* buf, uint8_t n) { return i2cRead(cfg::IMU_I2C_ADDR, reg, buf, n); }
+
+bool imuInit() {
+    uint8_t who = 0;
+    if (!mpuRead(MPU_WHO_AM_I, &who, 1)) {
+        out.print(F("# IMU: no answer at I2C 0x68 (check the cable, port "));
+        out.print(cfg::IMU_PORT);
+        out.println(F("; only ports 6, 7 and 8 have I2C)"));
+        return false;
+    }
+    out.print(F("# IMU: WHO_AM_I 0x"));
+    out.print(who, HEX);
+    out.println(who == 0x68 ? F(" (MPU-6050, as expected)") : F(" (unexpected!)"));
+    return mpuWrite(MPU_PWR_MGMT_1, 0x01)            // awake, clock from the X gyro
+        && mpuWrite(MPU_CONFIG, cfg::IMU_DLPF_CFG)   // low-pass 44 Hz
+        && mpuWrite(MPU_GYRO_CONFIG, 0x08)           // +-500 deg/s
+        && mpuWrite(MPU_ACCEL_CONFIG, 0x00);         // +-2 g
+}
+
+bool imuSample() {
+    uint8_t b[14];
+    if (!mpuRead(MPU_ACCEL_XOUT_H, b, sizeof(b))) return false;
+    for (uint8_t i = 0; i < 7; ++i) imuRaw[i] = static_cast<int16_t>((b[2 * i] << 8) | b[2 * i + 1]);
+    return true;
+}
+
+float acc(uint8_t i)  { return imuRaw[i] / cfg::IMU_ACC_LSB_PER_G; }        // i = 0, 1, 2
+float gyro(uint8_t i) { return imuRaw[4 + i] / cfg::IMU_GYRO_LSB_PER_DPS; }  // i = 0, 1, 2
+
+int16_t  pwm[N]      = {0, 0, 0};
+uint8_t  speedPwm    = cfg::HW_PWM_START;
+bool     running     = false;
+float    runHeading0 = 0.0f;
+uint32_t runStartMs  = 0;
+uint32_t runLimitMs  = 0;
+long     runStart[N] = {0, 0, 0};
+long     lastPos[N]  = {0, 0, 0};
+uint32_t lastReportMs = 0;
+bool     usLive      = false;
+uint32_t lastUsMs    = 0;
+
+void applyPwm() {
+    for (uint8_t i = 0; i < N; ++i) motor[i]->setMotorPwm(pwm[i]);
+}
+
+// ---------- Wheel speed control (k on/off, src/core/wheel_speed.h) ----------
+// Whole-robot moves (f b l r) and line following ask for each wheel in robot terms: + = forward,
+// PWM units. With the control off that goes to the motor as it is (through the wheel signs); with
+// it on, each wheel's controller turns it into the PWM that gives the asked speed.
+wheelspeed::Wheel wheelCtl[2];                  // 0 = left wheel, 1 = right wheel
+const int8_t wheelSign[2] = {cfg::DRIVE_LEFT_SIGN, cfg::DRIVE_RIGHT_SIGN};
+bool     speedCtl   = cfg::SPEED_CTL_DEFAULT;   // k switches it
+bool     ctlActive  = false;                    // the wheels go through wheelCtl right now
+int16_t  request[2] = {0, 0};
+uint32_t lastCtlMs  = 0;
+
+long fwdPulses(uint8_t i) { return readPulses(i) * wheelSign[i]; }   // + = forward
+
+void initSpeedCtl() {
+    wheelspeed::Params p;
+    p.ppsPerPwm = cfg::SPEED_PPS_PER_PWM;
+    p.refPps    = cfg::SPEED_PPS_PER_PWM * cfg::HW_PWM_START;
+    p.kp        = cfg::SPEED_KP;
+    p.kpLimit   = cfg::SPEED_KP_LIMIT;
+    p.ki        = cfg::SPEED_KI;
+    p.trimLimit = cfg::SPEED_TRIM_LIMIT;
+    p.filter    = cfg::SPEED_FILTER;
+    p.settleS   = cfg::SPEED_SETTLE_S;
+    for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].setParams(p);
+}
+
+void driveWheels(int16_t left, int16_t right, uint32_t now) {
+    request[0] = left;
+    request[1] = right;
+    if (speedCtl && !ctlActive) {
+        for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].start(fwdPulses(i), now);
+        ctlActive = true;
+        lastCtlMs = now;
+    }
+    for (uint8_t i = 0; i < 2; ++i) {
+        const int16_t fwd = ctlActive ? wheelCtl[i].output(request[i], now) : request[i];
+        pwm[i] = fwd * wheelSign[i];
+    }
+    applyPwm();
+}
+
+void updateSpeedCtl(uint32_t now) {
+    if (!ctlActive || now - lastCtlMs < cfg::SPEED_CTL_PERIOD_MS) return;
+    lastCtlMs = now;
+    for (uint8_t i = 0; i < 2; ++i) {
+        wheelCtl[i].measure(fwdPulses(i), now);
+        pwm[i] = wheelCtl[i].output(request[i], now) * wheelSign[i];
+    }
+    applyPwm();
+}
+
+void stopSpeedCtl() {
+    ctlActive  = false;
+    request[0] = request[1] = 0;
+}
+
+void printTrims() {
+    out.print(F("# wheel speed control "));
+    out.print(speedCtl ? F("ON") : F("OFF"));
+    out.print(F(", learned trim left "));
+    out.print(wheelCtl[0].trim() * 100.0f, 0);
+    out.print(F(" %, right "));
+    out.print(wheelCtl[1].trim() * 100.0f, 0);
+    out.print(F(" % (+ = needs more power than asked)"));
+}
+
+// ---------- Line following: names and reports (names in flash, F(), to save SRAM) ----------
+const __FlashStringHelper* placeName(linefollow::Place p) {
+    switch (p) {
+        case linefollow::Place::OffNear: return F("WHITE");
+        case linefollow::Place::OnEdge:  return F("EDGE");
+        case linefollow::Place::OnLine:  return F("BOTH_BLACK");
+        case linefollow::Place::Crossed: return F("CROSSED");
+        case linefollow::Place::OffFar:  return F("WHITE_AFTER_CROSS");
+    }
+    return F("?");
+}
+
+const __FlashStringHelper* resultName(linefollow::Result r) {
+    switch (r) {
+        case linefollow::Result::TimeUp:        return F("TIME_UP");
+        case linefollow::Result::NoLine:        return F("NO_LINE_FOUND");
+        case linefollow::Result::Lost:          return F("LINE_LOST");
+        case linefollow::Result::OnBlack:       return F("BLACK_TOO_LONG");
+        case linefollow::Result::TurnedTooMuch: return F("TURNED_TOO_MUCH");
+        case linefollow::Result::Stopped:       return F("STOPPED");
+        case linefollow::Result::None:          break;
+    }
+    return F("-");
+}
+
+const __FlashStringHelper* resultWhy(linefollow::Result r) {
+    switch (r) {
+        case linefollow::Result::TimeUp:        return F("followed for the whole run time");
+        case linefollow::Result::NoLine:        return F("the sweep found no line: put one eye over the line and try again");
+        case linefollow::Result::Lost:          return F("both eyes on white too long: the robot left the line");
+        case linefollow::Result::OnBlack:       return F("both eyes on black too long: a crossing line, the boundary or a black area");
+        case linefollow::Result::TurnedTooMuch: return F("the heading turned too much: it was not riding a straight line");
+        case linefollow::Result::Stopped:       return F("stopped by a key");
+        case linefollow::Result::None:          break;
+    }
+    return F("-");
+}
+
+void printFollowLine(uint32_t now, const linefollow::Wheels& w) {
+    const linefollow::Eyes e = follower.eyes();
+    out.print(F("L,"));
+    out.print(now);
+    out.print(',');
+    if (follower.phase() == linefollow::Phase::Search) out.print(F("SEARCH"));
+    else                                               out.print(placeName(follower.place()));
+    out.print(',');
+    out.print(e.leftBlack ? 'B' : 'W');
+    out.print(',');
+    out.print(e.rightBlack ? 'B' : 'W');
+    out.print(',');
+    out.print(w.left);
+    out.print(',');
+    out.print(w.right);
+    out.print(',');
+    out.println(headingDeg, 1);
+}
+
+void printPercent(const __FlashStringHelper* label, linefollow::Place p, uint32_t total) {
+    out.print(label);
+    out.print(follower.msIn(p) * 100UL / total);
+    out.print(F(" %"));
+}
+
+void printFollowResult(const __FlashStringHelper* why = nullptr) {
+    const uint32_t ms = follower.followMs();
+    out.print(F("R,"));
+    out.print(resultName(follower.result()));
+    out.print(',');
+    switch (follower.edge()) {
+        case linefollow::Edge::LineUnderLeftEye:  out.print(F("LEFT_EYE_ON_LINE"));  break;
+        case linefollow::Edge::LineUnderRightEye: out.print(F("RIGHT_EYE_ON_LINE")); break;
+        case linefollow::Edge::None:              out.print(F("NONE"));              break;
+    }
+    out.print(',');
+    out.print(ms);
+    for (uint8_t i = 0; i < linefollow::PLACES; ++i) {
+        out.print(',');
+        out.print(follower.msIn(static_cast<linefollow::Place>(i)));
+    }
+    out.print(',');
+    out.print(readPulses(0) - followEnc0[0]);
+    out.print(',');
+    out.print(readPulses(1) - followEnc0[1]);
+    out.print(',');
+    out.println(headingDeg - followHeading0, 1);
+
+    out.print(F("# line following ended: "));
+    out.println(why ? why : resultWhy(follower.result()));
+    if (ms > 0) {
+        out.print(F("# followed "));
+        out.print(ms / 1000.0f, 1);
+        out.print(F(" s:"));
+        printPercent(F(" edge "), linefollow::Place::OnEdge, ms);
+        printPercent(F(", white "), linefollow::Place::OffNear, ms);
+        printPercent(F(", both black "), linefollow::Place::OnLine, ms);
+        printPercent(F(", crossed "), linefollow::Place::Crossed, ms);
+        printPercent(F(", white after crossing "), linefollow::Place::OffFar, ms);
+        out.println();
+        out.print(F("# learned bias at the end: "));
+        out.print(follower.bias(), 1);
+        out.println(F(" PWM towards the eye on the line"));
+    }
+}
+
+void endScan();
+void endStep(uint32_t now, const __FlashStringHelper* why);
+bool startPick(uint32_t now, bool follow);
+void cancelPick(const __FlashStringHelper* why);
+pick::Picker picker;
+bool pickOn  = false;   // P: pick after each cube line-up
+bool awaitingGripCheck = false;
+bool holding = false;               // the jaws hold a cube: line following goes past other cubes
+
+void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a key or a cube
+    follower.stop(now);
+    stopSpeedCtl();
+    for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
+    applyPwm();
+    printFollowResult(why);
+    endScan();
+}
+
+// drive = false: p1..p3 go to the motors as they are (single motor keys, raw direction).
+// drive = true: p1 / p2 are the left / right wheel in robot terms (+ = forward), through the wheel
+// signs and, if on, the speed control. p3 = arm (slot 3).
+void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
+    if (follower.active()) stopFollow(now);
+    endStep(now, F("a motor key"));
+    cancelPick(F("a motor key"));
+    stopSpeedCtl();
+    runHeading0 = headingDeg;
+    for (uint8_t i = 0; i < N; ++i) {
+        runStart[i] = readPulses(i);
+        lastPos[i]  = runStart[i];
+    }
+    running      = true;
+    runStartMs   = now;
+    runLimitMs   = limitMs;
+    lastReportMs = now;
+    pwm[2] = p3;
+    if (drive) {
+        driveWheels(p1, p2, now);
+        out.print(F("# drive left "));
+        out.print(p1);
+        out.print(F(", right "));
+        out.print(p2);
+        out.print(F(" (+ = forward), speed control "));
+        out.print(speedCtl ? F("ON") : F("OFF"));
+    } else {
+        pwm[0] = p1;
+        pwm[1] = p2;
+        applyPwm();
+        out.print(F("# run "));
+        out.print(p1);
+        out.print(',');
+        out.print(p2);
+        out.print(',');
+        out.print(p3);
+    }
+    out.print(F(" for "));
+    out.print(limitMs);
+    out.print(F(" ms"));
+    desk::endReply(now);
+}
+
+void stopAll(uint32_t now, const __FlashStringHelper* why) {
+    const bool wasCtl = ctlActive;
+    stopSpeedCtl();
+    for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
+    applyPwm();
+    if (!running) return;
+    running = false;
+    out.print(F("T,"));
+    out.print(now - runStartMs);
+    for (uint8_t i = 0; i < N; ++i) {
+        out.print(',');
+        out.print(readPulses(i) - runStart[i]);
+    }
+    out.println();
+    if (imuOk) {
+        out.print(F("# turned "));
+        out.print(headingDeg - runHeading0, 1);
+        out.println(F(" deg (IMU, + = left)"));
+    }
+    out.print(F("# stopped: "));
+    out.println(why);
+    if (readPulses(2) != runStart[2]) {
+        out.print(F("# arm at "));
+        out.print(armPos());
+        out.print(F(" pulses from its inner end (OUT limit "));
+        out.print(cfg::ARM_OUT_MAX_PULSES);
+        out.println(')');
+    }
+    if (wasCtl) {
+        printTrims();
+        out.println();
+    }
+}
+
+void report(uint32_t now) {
+    const uint32_t dt = now - lastReportMs;
+    lastReportMs = now;
+    out.print(F("E,"));
+    out.print(now);
+    for (uint8_t i = 0; i < N; ++i) {
+        out.print(',');
+        out.print(pwm[i]);
+    }
+    long pos[N];
+    for (uint8_t i = 0; i < N; ++i) {
+        pos[i] = readPulses(i);
+        out.print(',');
+        out.print(pos[i]);
+    }
+    for (uint8_t i = 0; i < N; ++i) {
+        out.print(',');
+        out.print(dt > 0 ? (pos[i] - lastPos[i]) * 1000L / static_cast<long>(dt) : 0L);
+        lastPos[i] = pos[i];
+    }
+    out.println();
+}
+
+// One ultrasonic ping (same method as hw_ultrasonic). Returns cm, 0 = no echo or not plugged in.
+float usCm() {
+    if (cfg::US_PORT == 0) return 0.0f;   // not plugged in: never drive a pin another part may use
+    pinMode(cfg::US_PIN, OUTPUT);
+    digitalWrite(cfg::US_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(cfg::US_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(cfg::US_PIN, LOW);
+    pinMode(cfg::US_PIN, INPUT);
+    const uint32_t us = pulseIn(cfg::US_PIN, HIGH, cfg::US_TIMEOUT_US);
+    return us / 58.0f;
+}
+
+// ---------- Cube scan while line following (o, src/core/scan.h) ----------
+scan::Scanner scanner;
+bool     scanOn     = cfg::US_PORT != 0;   // o switches it
+bool     scanning   = false;               // following now: readings are along the line
+uint32_t lastScanMs = 0;
+float    scanX0     = 0.0f;
+
+// How far the middle of the robot has rolled forward, cm (both wheels' encoders).
+float travelledCm() {
+    return 0.5f * static_cast<float>(fwdPulses(0) + fwdPulses(1)) * cfg::DRIVE_CM_PER_PULSE;
+}
+
+// Heading from the wheel encoders, degrees, + = turned left (counted since the last z: only changes
+// matter). The scale uses the design wheel size and wheel base, but turning back to a heading
+// measured the same way does not depend on it.
+float headingEncDeg() {
+    return static_cast<float>(fwdPulses(1) - fwdPulses(0)) * cfg::DRIVE_CM_PER_PULSE
+           / cfg::WHEEL_BASE_CM * (180.0f / 3.14159265f);
+}
+
+scan::Params scanParams() {
+    scan::Params p;
+    p.minCm         = cfg::SCAN_MIN_VALID_CM;
+    p.maxCm         = cfg::SCAN_MAX_CM;
+    p.startReadings = cfg::SCAN_START_READINGS;
+    p.startGaps     = cfg::SCAN_START_GAPS;
+    p.weakHits      = cfg::SCAN_WEAK_HITS;
+    p.weakWindow    = cfg::SCAN_WEAK_WINDOW;
+    p.weakSpreadCm  = cfg::SCAN_WEAK_SPREAD_CM;
+    p.coreBandCm    = cfg::SCAN_CORE_BAND_CM;
+    p.endMisses     = cfg::SCAN_END_MISSES;
+    p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
+    p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
+    p.cubeRefCm     = cfg::SCAN_CUBE_REF_CM;
+    p.cubeGrowPerCm = cfg::SCAN_CUBE_GROW_PER_CM;
+    p.robotMinCm    = cfg::SCAN_ROBOT_MIN_CM;
+    p.cubeMaxDistCm = cfg::SCAN_CUBE_MAX_DIST_CM;
+    return p;
+}
+
+const __FlashStringHelper* kindName(scan::Kind k) {
+    switch (k) {
+        case scan::Kind::Noise:    return F("NOISE");
+        case scan::Kind::Cube:     return F("CUBE");
+        case scan::Kind::Obstacle: return F("OBSTACLE");
+        case scan::Kind::Robot:    return F("ROBOT");
+        case scan::Kind::Far:      return F("FAR");
+    }
+    return F("?");
+}
+
+// Following has begun: start a new scan leg.
+void beginScan(uint32_t now) {
+    if (!scanOn) return;
+    scanner.setParams(scanParams());
+    scanner.reset();
+    scanX0     = travelledCm();
+    lastScanMs = now - cfg::SCAN_PERIOD_MS;   // first reading at once
+    scanning   = true;
+}
+
+void printObject(uint32_t now, const scan::Object& o) {
+    out.print(F("O,"));
+    out.print(now);
+    out.print(',');
+    out.print(kindName(o.kind));
+    out.print(',');
+    out.print(o.width, 1);
+    out.print(',');
+    out.print(o.core, 1);
+    out.print(',');
+    out.print(o.dist, 1);
+    out.print(',');
+    out.print(o.xFirst, 1);
+    out.print(',');
+    out.print(o.xLast, 1);
+    out.print(',');
+    out.print(o.readings);
+    out.print(',');
+    out.println(o.faint ? 1 : 0);
+    out.print(F("# "));
+    out.print(kindName(o.kind));
+    out.print(o.faint ? F(" (faint echoes): seen ") : F(": seen "));
+    out.print(o.width, 1);
+    out.print(F(" cm wide ("));
+    out.print(o.readings);
+    out.print(F(" readings), core "));
+    out.print(o.core, 1);
+    out.print(F(" cm, at "));
+    out.print(o.dist, 1);
+    out.print(F(" cm (a cube's core there: at most "));
+    out.print(scan::cubeMaxAt(scanner.params(), o.dist), 1);
+    out.print(F(" cm)"));
+}
+
+// Following has ended: an object still in view is reported as it was.
+void endScan() {
+    if (!scanning) return;
+    scanning = false;
+    if (scanner.flush()) {
+        printObject(millis(), scanner.object());
+        out.println(F(" - still in view when the robot stopped, not finished"));
+    }
+}
+
+// While following: one reading every SCAN_PERIOD_MS. Returns true when a CUBE has passed.
+bool updateScan(uint32_t now) {
+    if (!scanning || now - lastScanMs < cfg::SCAN_PERIOD_MS) return false;
+    lastScanMs = now;
+    const float x  = travelledCm() - scanX0;
+    const float cm = usCm();
+    out.print(F("U,"));
+    out.print(now);
+    out.print(',');
+    out.print(cm, 1);
+    out.print(',');
+    out.print(x, 1);
+    out.print(',');
+    out.println(headingEncDeg(), 1);
+    const bool wasSeeing = scanner.seeing();
+    if (!scanner.update(x, cm)) {
+        if (!wasSeeing && scanner.seeing()) {
+            out.print(scanner.object().faint ? F("# faint echoes at ") : F("# something at "));
+            out.print(scanner.closest(), 1);
+            out.println(F(" cm: measuring its width while driving past"));
+        }
+        return false;
+    }
+    const scan::Object& o = scanner.object();
+    printObject(now, o);
+    switch (o.kind) {
+        case scan::Kind::Cube:
+            out.print(F(" -> its middle is now "));
+            out.print(x - o.centre(), 1);
+            out.println(holding ? F(" cm behind the ultrasonic") : F(" cm behind the ultrasonic. STOP"));
+            return true;
+        case scan::Kind::Noise:
+            out.println(F(" -> too small for a cube (stray echo), ignored"));
+            return false;
+        case scan::Kind::Obstacle:
+            out.println(F(" -> not a cube (too wide), following on"));
+            return false;
+        case scan::Kind::Robot:
+            out.println(F(" -> robot-sized, not a cube, following on"));
+            return false;
+        case scan::Kind::Far:
+            out.println(F(" -> farther than any cube in a deposit, following on"));
+            return false;
+    }
+    return false;
+}
+
+// ---------- After a CUBE: line-up (j), straighten (y), check (src/core/align.h) ----------
+// 1. LINE-UP: the scan knows where the cube's middle is (x, the same cm as the U lines). The robot
+//    drives until the middle of the gripper jaws, cfg::GRIP_BEHIND_US_CM behind the ultrasonic, is
+//    level with it.
+// 2. STRAIGHTEN: the robot zig-zags on the line's edge, so it stops a few degrees off the line, and
+//    the arm reaches ~18 cm sideways: 5 deg off = the jaws ~1.6 cm along the line. The line's
+//    direction = the robot's mean heading (wheel encoders) over the last 1.5 s of following; the
+//    robot turns on the spot back to it.
+// 3. CHECK: the line-up again (turning on the spot can move the robot a little; usually 0 moves).
+// One Aligner does all three, in cm (1, 3) or degrees (2). Plain PWM, NOT the wheel speed control:
+// its trims are learned for line following, and these short slow moves would teach it wrong ones.
+enum class Step : uint8_t { None, LineUp, Turn, Check };
+align::Aligner mover;
+Step         step            = Step::None;
+bool         alignOn         = cfg::ALIGN_DEFAULT;        // j switches the whole thing
+bool         straightenOn    = cfg::STRAIGHTEN_DEFAULT;   // y switches steps 2 and 3
+uint32_t     stepStartMs     = 0;
+uint32_t     lastStepMs      = 0;
+uint32_t     lastStepPrintMs = 0;
+align::State lastStepState   = align::State::Idle;
+uint16_t     cubeStops       = 0;      // numbered, so a ruler result can be given for each one
+float        cubeX           = 0.0f;   // the cube's middle (scan x, cm)
+float        cubeDist        = 0.0f;   // its distance from the ultrasonic (about the arm's reach)
+bool         lineUpOk        = false;  // the last line-up / check ended DONE: the jaws are at the cube
+
+// The line's direction: the mean of the last LINE_DIR_SAMPLES headings while following.
+float    yawBuf[cfg::LINE_DIR_SAMPLES];
+uint8_t  yawCount    = 0;
+uint8_t  yawNext     = 0;
+uint32_t lineFoundMs = 0;
+uint32_t lastYawMs   = 0;
+float    lineDir     = 0.0f;    // frozen when a cube stops the robot
+bool     lineDirOk   = false;
+
+void resetLineDir(uint32_t now) {
+    yawCount    = 0;
+    yawNext     = 0;
+    lineFoundMs = now;
+    lastYawMs   = now;
+}
+
+void sampleLineDir(uint32_t now) {   // while following
+    if (now - lastYawMs < cfg::LINE_DIR_PERIOD_MS) return;
+    lastYawMs = now;
+    if (now - lineFoundMs < cfg::LINE_DIR_SKIP_MS) return;   // still turning onto the line
+    yawBuf[yawNext] = headingEncDeg();
+    yawNext = (yawNext + 1) % cfg::LINE_DIR_SAMPLES;
+    if (yawCount < cfg::LINE_DIR_SAMPLES) ++yawCount;
+}
+
+void freezeLineDir() {
+    float sum = 0.0f;
+    for (uint8_t i = 0; i < yawCount; ++i) sum += yawBuf[i];   // filled from 0 up, or all of it
+    lineDir   = yawCount > 0 ? sum / yawCount : 0.0f;
+    lineDirOk = yawCount >= cfg::LINE_DIR_MIN_SAMPLES;
+}
+
+align::Params lineUpParams() {
+    align::Params p;
+    p.toleranceCm = cfg::ALIGN_TOLERANCE_CM;
+    p.movePwm     = cfg::ALIGN_PWM;
+    p.slowPwm     = cfg::ALIGN_SLOW_PWM;
+    p.slowZoneCm  = cfg::ALIGN_SLOW_ZONE_CM;
+    p.coastCm     = cfg::ALIGN_COAST_CM;
+    p.minMoveCm   = cfg::ALIGN_MIN_MOVE_CM;
+    p.boostPwm    = cfg::ALIGN_BOOST_PWM;
+    p.maxPwm      = cfg::ALIGN_MAX_PWM;
+    p.stallMs     = cfg::ALIGN_STALL_MS;
+    p.stillCm     = cfg::ALIGN_STILL_CM;
+    p.stillMs     = cfg::ALIGN_STILL_MS;
+    p.maxMoves    = cfg::ALIGN_MAX_MOVES;
+    p.timeoutMs   = cfg::ALIGN_TIMEOUT_MS;
+    p.maxCm       = cfg::ALIGN_MAX_CM;
+    return p;
+}
+
+align::Params turnParams() {   // the same, in degrees of heading
+    align::Params p = lineUpParams();
+    p.toleranceCm = cfg::TURN_TOLERANCE_DEG;
+    p.movePwm     = cfg::TURN_PWM;
+    p.slowPwm     = cfg::TURN_SLOW_PWM;
+    p.slowZoneCm  = cfg::TURN_SLOW_ZONE_DEG;
+    p.coastCm     = cfg::TURN_COAST_DEG;
+    p.minMoveCm   = cfg::TURN_MIN_MOVE_DEG;
+    p.stillCm     = cfg::TURN_STILL_DEG;
+    p.maxCm       = cfg::TURN_MAX_DEG;
+    return p;
+}
+
+const __FlashStringHelper* alignStateName(align::State s) {
+    switch (s) {
+        case align::State::Idle:   return F("IDLE");
+        case align::State::Settle: return F("SETTLE");
+        case align::State::Move:   return F("MOVE");
+        case align::State::Done:   return F("DONE");
+        case align::State::Failed: return F("FAILED");
+    }
+    return F("?");
+}
+
+float alignX() { return travelledCm() - scanX0; }   // same x as the scan's U lines
+
+float stepPos() { return step == Step::Turn ? headingEncDeg() : alignX(); }
+
+// + = forward (line-up, check) or + = turn left on the spot (straighten). Plain PWM, wheel signs.
+void stepDrive(int16_t req) {
+    const int16_t left = step == Step::Turn ? -req : req;
+    pwm[0] = left * wheelSign[0];
+    pwm[1] = req * wheelSign[1];
+    pwm[2] = 0;   // the arm stays off while the wheels drive
+    applyPwm();
+}
+
+void printStepLine(uint32_t now, float pos, int16_t req) {
+    out.print(step == Step::Turn ? F("S,") : F("A,"));
+    out.print(now);
+    out.print(',');
+    out.print(alignStateName(mover.state()));
+    out.print(',');
+    out.print(pos, 2);
+    out.print(',');
+    out.print(mover.target(), 2);
+    out.print(',');
+    out.print(mover.target() - pos, 2);
+    out.print(',');
+    out.println(req);
+}
+
+// Starts one step from where the robot is now (it may still be rolling).
+void beginStep(uint32_t now, Step s, float target) {
+    stopSpeedCtl();
+    step = s;
+    mover.setParams(s == Step::Turn ? turnParams() : lineUpParams());
+    mover.start(target, stepPos(), now);
+    stepStartMs     = now;
+    lastStepMs      = now;
+    lastStepPrintMs = now;
+    lastStepState   = mover.state();
+}
+
+void finishCube(uint32_t now) {
+    out.print(F("# cube stop #"));
+    out.print(cubeStops);
+    out.print(F(" finished"));
+    if (lineDirOk) {
+        out.print(F(", the robot "));
+        out.print(headingEncDeg() - lineDir, 1);
+        out.print(F(" deg off the line (+ = left)"));
+    }
+    out.print(F(". Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me \"#"));
+    out.print(cubeStops);
+    out.println(F(": +1.0\" (or -)"));
+    if (!pickOn) return;
+    if (!lineUpOk) {
+        out.println(F("# pick: skipped, the line-up did not end DONE (0 picks from here anyway)"));
+        return;
+    }
+    startPick(now, true);
+}
+
+void endStep(uint32_t now, const __FlashStringHelper* why);
+
+void startTurn(uint32_t now) {
+    if (!lineDirOk) {
+        out.println(F("# straighten: skipped, it followed too briefly to know the line's direction "
+                      "(start at least 30 cm before the cube)"));
+        finishCube(now);
+        return;
+    }
+    const float off   = headingEncDeg() - lineDir;              // + = pointing left of the line
+    const float ahead = -cubeDist * off * (3.14159265f / 180.0f);  // jaws' shift at the cube, + = ahead
+    out.print(F("# straighten: the robot points "));
+    out.print(off < 0.0f ? -off : off, 1);
+    out.print(off < 0.0f ? F(" deg RIGHT") : F(" deg LEFT"));
+    out.print(F(" of the line: at the cube ("));
+    out.print(cubeDist, 0);
+    out.print(F(" cm) that puts the jaws ~"));
+    out.print(ahead < 0.0f ? -ahead : ahead, 1);
+    out.println(ahead < 0.0f ? F(" cm short. Turning back on the spot")
+                             : F(" cm ahead. Turning back on the spot"));
+    beginStep(now, Step::Turn, lineDir);
+    out.println(F("# S,t,state,heading deg,line deg,to go deg,PWM request (+ = turn left)"));
+    printStepLine(now, stepPos(), 0);
+    if (!mover.active()) endStep(now, nullptr);
+}
+
+void startCheck(uint32_t now) {
+    beginStep(now, Step::Check, cubeX + cfg::GRIP_BEHIND_US_CM);
+    printStepLine(now, stepPos(), 0);
+    if (!mover.active()) endStep(now, nullptr);
+}
+
+void endStep(uint32_t now, const __FlashStringHelper* why) {
+    if (step == Step::None) return;
+    const Step  s   = step;
+    const float pos = stepPos();
+    stepDrive(0);
+    printStepLine(now, pos, 0);
+    step = Step::None;
+    const bool  done = mover.state() == align::State::Done;
+    const float toGo = mover.target() - pos;
+    const bool  turn = s == Step::Turn;
+    out.print(turn ? F("# straighten ") : (s == Step::Check ? F("# check ") : F("# line-up ")));
+    if (why) {   // a key: stop here
+        out.print(F("stopped: "));
+        out.println(why);
+        return;
+    }
+    if (done) {
+        out.print(F("DONE: "));
+        if (turn) {
+            out.print(toGo < 0.0f ? -toGo : toGo, 1);
+            out.print(F(" deg off the line"));
+        } else {
+            out.print(F("jaws "));
+            out.print(toGo < 0.0f ? -toGo : toGo, 1);
+            out.print(toGo < 0.0f ? F(" cm AHEAD of") : F(" cm short of"));
+            out.print(F(" the cube's middle (encoders)"));
+        }
+    } else {
+        out.print(F("FAILED: "));
+        switch (mover.why()) {
+            case align::Why::TooFar:
+                out.print(turn ? F("more than TURN_MAX_DEG off: the line's direction must be wrong, did not turn")
+                               : F("target too far away, did not move"));
+                break;
+            case align::Why::TooManyMoves: out.print(F("still not there after the last move")); break;
+            case align::Why::Timeout:      out.print(F("time up (robot stuck, or PWM too low?)")); break;
+            default:                       out.print(F("?")); break;
+        }
+        out.print(F(", "));
+        out.print(toGo, 1);
+        out.print(turn ? F(" deg to go") : F(" cm to go"));
+    }
+    out.print(F(" ("));
+    out.print(mover.moves());
+    out.print(F(" moves in "));
+    out.print(now - stepStartMs);
+    out.print(F(" ms, learned roll-on "));
+    out.print(mover.coast(), 2);
+    out.print(turn ? F(" deg, last PWM ") : F(" cm, last PWM "));
+    out.print(mover.pwm());
+    out.println(')');
+    if (!turn) lineUpOk = done;
+    // What comes next
+    if (s == Step::LineUp && done && straightenOn) startTurn(now);
+    else if (s == Step::Turn) startCheck(now);   // even after a failed turn: put x right again
+    else finishCube(now);
+}
+
+// A CUBE has stopped line following: start the line-up (then straighten and check).
+void startAfterCube(uint32_t now, const scan::Object& o) {
+    ++cubeStops;
+    cubeX    = o.centre();
+    cubeDist = o.dist;
+    freezeLineDir();
+    beginStep(now, Step::LineUp, cubeX + cfg::GRIP_BEHIND_US_CM);
+    out.print(F("# cube stop #"));
+    out.print(cubeStops);
+    out.print(F(": cube middle at x = "));
+    out.print(cubeX, 1);
+    out.print(F(" cm, jaws "));
+    out.print(cfg::GRIP_BEHIND_US_CM, 1);
+    out.print(F(" cm behind the ultrasonic -> line-up: drive to x = "));
+    out.print(mover.target(), 1);
+    out.print(F(" cm (now "));
+    out.print(stepPos(), 1);
+    out.println(straightenOn ? F(" cm, still rolling), then straighten. s or space stops")
+                             : F(" cm, still rolling). s or space stops"));
+    out.println(F("# A,t,state,x cm,target cm,to go cm (+ = forward),PWM request (+ = forward)"));
+    printStepLine(now, stepPos(), 0);
+    if (!mover.active()) endStep(now, nullptr);   // refused (target too far)
+}
+
+void updateStep(uint32_t now) {
+    if (step == Step::None || now - lastStepMs < cfg::ALIGN_PERIOD_MS) return;
+    lastStepMs = now;
+    const float   pos = stepPos();
+    const int16_t req = mover.update(pos, now);
+    stepDrive(req);
+    if (!mover.active()) {
+        endStep(now, nullptr);
+        return;
+    }
+    if (mover.state() != lastStepState || now - lastStepPrintMs >= cfg::FOLLOW_REPORT_MS) {
+        lastStepState   = mover.state();
+        lastStepPrintMs = now;
+        printStepLine(now, pos, req);
+    }
+}
+
+// ---------- Line following: start and run ----------
+linefollow::Params followParams() {
+    linefollow::Params p;
+    p.wantEdge    = cfg::FOLLOW_EYE_ON_LINE == 'R' ? linefollow::Edge::LineUnderRightEye
+                  : cfg::FOLLOW_EYE_ON_LINE == 'L' ? linefollow::Edge::LineUnderLeftEye
+                                                   : linefollow::Edge::None;
+    p.eyesWide    = cfg::LINE_EYES_WIDER_THAN_LINE;
+    p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
+    const bool useImu = cfg::FOLLOW_USE_IMU && imuOk;
+    p.sweepDeg    = useImu ? cfg::FOLLOW_SWEEP_DEG : 0.0f;   // IMU: sweep by heading
+    p.sweepPulses = cfg::FOLLOW_SWEEP_PULSES;                // no IMU: sweep by wheel pulses
+    p.basePwm     = speedPwm;
+    p.softPwm     = cfg::FOLLOW_SOFT_PWM[steerIdx];
+    p.hardPwm     = cfg::FOLLOW_HARD_PWM[steerIdx];
+    p.runMs       = cfg::FOLLOW_RUN_MS[runIdx];
+    p.lostMs      = cfg::FOLLOW_LOST_MS;
+    p.blackMs     = cfg::FOLLOW_BLACK_MS;
+    p.maxTurnDeg  = useImu ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;  // no IMU: no heading check
+    p.biasPwmPerS = cfg::FOLLOW_BIAS_PWM_PER_S;
+    p.biasMaxPwm  = cfg::FOLLOW_BIAS_MAX_PWM;
+    p.rescueMs    = cfg::FOLLOW_RESCUE_MS;
+    p.rescuePwm   = cfg::FOLLOW_RESCUE_PWM;
+    p.rescue2Ms   = cfg::FOLLOW_RESCUE2_MS;
+    return p;
+}
+
+void startFollow(uint32_t now) {
+    if (running) stopAll(now, F("line following starts"));
+    follower.setParams(followParams());
+    followEnc0[0]  = readPulses(0);
+    followEnc0[1]  = readPulses(1);
+    followHeading0 = headingDeg;
+    follower.start(now, followEnc0[0], followEnc0[1], headingDeg);
+    lastFollowMs      = now - cfg::FOLLOW_PERIOD_MS;   // first update at once
+    lastFollowPrintMs = now;
+    lastPhase         = linefollow::Phase::Search;
+
+    const linefollow::Params& p = follower.params();
+    out.print(F("# line following: search +-"));
+    out.print(cfg::FOLLOW_SWEEP_DEG, 0);
+    if (p.sweepDeg > 0.0f) {
+        out.print(F(" deg (IMU), then follow for "));
+    } else {
+        out.print(F(" deg ("));
+        out.print(p.sweepPulses);
+        out.print(F(" pulses, no IMU), then follow for "));
+    }
+    out.print(p.runMs / 1000);
+    out.print(F(" s at PWM "));
+    out.print(p.basePwm);
+    out.print(F(", steering "));
+    out.print(steerIdx + 1);
+    out.print(F(" (soft "));
+    out.print(p.softPwm);
+    out.print(F(", hard "));
+    out.print(p.hardPwm);
+    out.print(F(", learned bias up to "));
+    out.print(p.biasMaxPwm);
+    out.print(F(", rescue "));
+    out.print(p.rescuePwm);
+    out.print(F(" after "));
+    out.print(p.rescueMs);
+    out.print(F(" ms off, "));
+    out.print(p.hardPwm);
+    out.print(F(" after "));
+    out.print(p.rescue2Ms);
+    out.print(F(" ms)"));
+    if (!imuOk) out.print(F(", no IMU: no heading check"));
+    if (scanOn) {
+        out.print(F(", cube scan ON ("));
+        out.print(cfg::SCAN_MIN_VALID_CM, 0);
+        out.print('-');
+        out.print(cfg::SCAN_MAX_CM, 0);
+        out.print(F(" cm; stops at a cube: up to "));
+        out.print(cfg::SCAN_CUBE_MAX_CM, 1);
+        out.print(F(" cm wide at "));
+        out.print(cfg::SCAN_CUBE_REF_CM, 0);
+        out.print(F(" cm away, "));
+        out.print(cfg::SCAN_CUBE_MAX_CM + cfg::SCAN_CUBE_GROW_PER_CM * (20.0f - cfg::SCAN_CUBE_REF_CM), 1);
+        out.print(F(" at 20 cm; nothing past "));
+        out.print(cfg::SCAN_CUBE_MAX_DIST_CM, 0);
+        out.print(F(" cm)"));
+    } else {
+        out.print(F(", cube scan OFF"));
+    }
+    out.print(F(". s or space stops"));
+    desk::endReply(now);
+    out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
+    if (scanOn) {
+        out.println(F("# U,t,cm,x_cm = ultrasonic while following   "
+                      "O,t,kind,width seen,core width,distance,x first,x last,readings,faint = an object"));
+    }
+}
+
+void updateFollow(uint32_t now) {
+    if (!follower.active() || now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
+    lastFollowMs = now;
+    const linefollow::Wheels w =
+        follower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
+    // The follower speaks of "forward" along the line; driveWheels turns that into each motor's PWM
+    // (wheel signs, and the speed control if on).
+    pwm[2] = 0;   // the arm stays off while the wheels drive
+    driveWheels(w.left * cfg::FOLLOW_DIRECTION, w.right * cfg::FOLLOW_DIRECTION, now);
+
+    const linefollow::Phase ph = follower.phase();
+    if (ph == linefollow::Phase::Ended) {
+        const bool wasCtl = ctlActive;
+        stopSpeedCtl();
+        printFollowLine(now, w);
+        printFollowResult();
+        endScan();
+        if (wasCtl) {
+            printTrims();
+            out.println();
+        }
+        return;
+    }
+    if (ph != lastPhase) {
+        out.println(follower.edge() == linefollow::Edge::LineUnderLeftEye
+                        ? F("# line found: LEFT eye on the line (riding its right edge), following")
+                        : F("# line found: RIGHT eye on the line (riding its left edge), following"));
+        if (ph == linefollow::Phase::Follow) {
+            beginScan(now);
+            resetLineDir(now);
+        }
+    }
+    if (ph == linefollow::Phase::Follow) sampleLineDir(now);
+    if (updateScan(now)) {
+        if (holding) {   // the jaws are full: report it, don't stop
+            out.println(F("# (the jaws already hold a cube: following on)"));
+        } else {
+            const scan::Object o = scanner.object();   // a copy: stopping ends the scan
+            stopFollow(now, alignOn ? F("CUBE found: lining the gripper up with it (g follows on)")
+                                    : F("CUBE found, stopped next to it (g follows on)"));
+            if (alignOn) startAfterCube(now, o);
+            return;
+        }
+    }
+    if (ph != lastPhase || follower.place() != lastPlace || now - lastFollowPrintMs >= cfg::FOLLOW_REPORT_MS) {
+        lastPhase         = ph;
+        lastPlace         = follower.place();
+        lastFollowPrintMs = now;
+        printFollowLine(now, w);
+    }
+}
+
+// ---------- Gripper jaws (keys 4 / 5, 6 finds the output) ----------
+// A plain 2-wire DC motor on output 4B. No encoder: each push is timed, cfg::HW_GRIP_MS. Pins driven directly (see
+// cfg::DC_OUT_* in config.h for why not Makeblock's DC motor class).
+// The jaws' position is COUNTED: ms of closing minus ms of opening (0 = confirmed physically open ... cfg::GRIP_TRAVEL_MS = fully closed). 8 and the pick open only by that much.
+constexpr uint8_t gripOut = cfg::GRIP_DC_OUT;
+int16_t  gripPwmNow  = 0;
+uint32_t gripStopMs  = 0;
+uint32_t gripSinceMs = 0;
+long     gripShutMs  = 0;   // how far the jaws are closed, ms of closing
+
+bool gripCloses(int16_t p) { return (p > 0) == (cfg::GRIP_CLOSE_SIGN > 0); }
+
+void gripCount() {   // adds the time the jaws have been driven since the last change
+    const uint32_t t = millis();
+    if (gripPwmNow != 0 && gripOut == cfg::GRIP_DC_OUT) {
+        const long d = static_cast<long>(t - gripSinceMs);
+        gripShutMs += gripCloses(gripPwmNow) ? d : -d;
+        if (gripShutMs < 0) gripShutMs = 0;
+        if (gripShutMs > cfg::GRIP_TRAVEL_MS) gripShutMs = cfg::GRIP_TRAVEL_MS;
+    }
+    gripSinceMs = t;
+}
+
+void printJaws() {   // "jaws ~45 % closed (by the count)"
+    out.print(F("jaws ~"));
+    out.print(gripShutMs * 100L / cfg::GRIP_TRAVEL_MS);
+    out.print(F(" % closed (by the count)"));
+}
+
+void gripRun(int16_t p) {   // + / - = the output's two directions (raw), 0 = off
+    gripCount();
+    const uint8_t d1 = cfg::DC_OUT_DIR1[gripOut];
+    const uint8_t d2 = cfg::DC_OUT_DIR2[gripOut];
+    pinMode(d1, OUTPUT);
+    pinMode(d2, OUTPUT);
+    if (p > 0) {
+        digitalWrite(d2, LOW);
+        digitalWrite(d1, HIGH);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], p);
+    } else if (p < 0) {
+        digitalWrite(d1, LOW);
+        digitalWrite(d2, HIGH);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], -p);
+    } else {
+        digitalWrite(d1, LOW);
+        digitalWrite(d2, LOW);
+        analogWrite(cfg::DC_OUT_PWM[gripOut], 0);
+    }
+    gripPwmNow = p;
+}
+
+void gripPush(int16_t p, uint16_t ms, uint32_t now) {
+    gripCount();
+    if (jawsReferenced) {
+        const long remaining = gripCloses(p) ? cfg::GRIP_TRAVEL_MS - gripShutMs : gripShutMs;
+        if (remaining <= 0) return;
+        if (ms > remaining) ms = remaining;
+    }
+    gripRun(p);
+    gripStopMs = now + ms;
+    out.print(F("# gripper "));
+    if (gripOut == cfg::GRIP_DC_OUT) {   // the output it is on: say which way the jaws go
+        out.print((p > 0) == (cfg::GRIP_CLOSE_SIGN > 0) ? F("CLOSE ") : F("OPEN "));
+    }
+    if (p > 0) out.print('+');
+    out.print(p);
+    out.print(F(" for "));
+    out.print(ms);
+    out.print(F(" ms on DC output "));
+    out.print(cfg::DC_OUT_NAME[gripOut]);
+    desk::endReply(now);
+}
+
+void gripStop() {
+    if (gripPwmNow != 0) gripRun(0);
+}
+
+// 7 / 8: close or open fully, only by what is left by the count (never past fully open / closed).
+void gripFull(bool close, uint32_t now) {
+    const long ms = close ? cfg::GRIP_TRAVEL_MS - gripShutMs : gripShutMs;
+    if (ms <= 0) {
+        out.print(close ? F("# gripper: counted fully CLOSED already, not closing more")
+                        : F("# gripper: counted fully OPEN already, not opening more (5 opens a bit, if they are not)"));
+        desk::endReply(now);
+        return;
+    }
+    gripPush(close ? cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM : -cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM,
+             static_cast<uint16_t>(ms), now);
+}
+
+void updateGrip(uint32_t now) {
+    if (picker.active()) return;   // the pick times the jaws itself
+    if (gripPwmNow != 0 && static_cast<int32_t>(now - gripStopMs) >= 0) {
+        gripRun(0);
+        out.print(F("# gripper push done, "));
+        printJaws();
+        out.println();
+    }
+}
+
+// ---------- Arm: 0 = fully in (start-up, 9, or the farthest in it has been) ----------
+// The inner end is a hard stop, and driving the arm into it damages the rack (10 Dec), so nothing
+// homes on it: e brings the arm in by short pushes, and whoever presses it stops once it is in.
+// The pick stops cfg::ARM_IN_STOP_PULSES + margin before 0; loop() cuts OUT moves at
+// cfg::ARM_OUT_MAX_PULSES (the OUT end has no stop at all).
+void setArmZero(uint32_t now) {
+    if (follower.active()) stopFollow(now);
+    endStep(now, F("arm zero"));
+    cancelPick(F("arm zero"));
+    stopAll(now, F("arm zero"));
+    armZero = readPulses(2);
+    armReferenced = true;
+    out.print(F("# arm: taken as fully IN now (= 0). 3 = out (never past "));
+    out.print(cfg::ARM_OUT_MAX_PULSES);
+    out.print(F("), e = in (short pushes, NOT cut: stop once it is in). Only press 9 when it really is fully in"));
+    desk::endReply(now);
+}
+
+// ---------- Colour sensor on the gripper (BH1745, I2C; the same set-up as hw_color) ----------
+// Needs a port with I2C (6, 7 or 8): the port's pin 1 HIGH = white LEDs on, pin 2 LOW = powered.
+// LED method (cfg::COLOR_GAIN_BITS = x16): while it is wanted (pick reaching, or C live), the LEDs are
+// switched on / off right after each measurement (the chip makes one every 160 ms and says so with the
+// VALID bit), so each new measurement and the one before are an on / off pair: on minus off = only our
+// own LED light back, fitted as part background + a cube colour (src/core/color_id.h classifyMix).
+// Otherwise the LEDs stay on.
+static_assert(cfg::COLOR_PORT != cfg::US_PORT && cfg::COLOR_PORT != cfg::LINE_PORT,
+              "the colour sensor's port is used by another part: fix the ports in config.h");
+constexpr uint8_t COLOR_REG_SYSTEM_CONTROL = 0x40;
+constexpr uint8_t COLOR_REG_MODE_CONTROL1  = 0x41;
+constexpr uint8_t COLOR_REG_MODE_CONTROL2  = 0x42;
+constexpr uint8_t COLOR_REG_MODE_CONTROL3  = 0x44;
+constexpr uint8_t COLOR_REG_DATA           = 0x50;   // R, G, B, C: 8 bytes, little-endian pairs
+constexpr uint8_t COLOR_REG_MANUFACTURER   = 0x92;
+
+bool            colourOk     = false;
+bool            colourLive   = false;
+colorid::Params colourRefs;
+bool            ledEngine    = false;   // switching the LEDs, reading pairs
+bool            ledNow       = true;    // the LEDs during the measurement running now
+bool            havePrev     = false;
+bool            prevOn       = true;
+bool            prevFresh    = false;   // the measurement before came with the VALID bit
+bool            anyFresh     = false;   // the chip has said VALID at least once
+uint8_t         skipPairs    = 0;       // pairs still to throw away (the first after a start is half / half)
+uint16_t        prevMeas[4];
+uint32_t        lastPollMs   = 0;
+uint32_t        lastValidMs  = 0;
+bool            validWarned  = false;
+float           ledBase[4]   = {0, 0, 0, 0};   // the background (LED light back, nothing in front)
+uint8_t         ledBaseN     = 0;
+
+void colourPower() {   // setup: power and LEDs on (the chip needs a moment before it answers)
+    pinMode(cfg::COLOR_POWER_PIN, OUTPUT);
+    pinMode(cfg::COLOR_LED_PIN, OUTPUT);
+    digitalWrite(cfg::COLOR_POWER_PIN, LOW);
+    digitalWrite(cfg::COLOR_LED_PIN, HIGH);
+    colourRefs.yellow  = {cfg::COLOR_REF_YELLOW[0], cfg::COLOR_REF_YELLOW[1], cfg::COLOR_REF_YELLOW[2]};
+    colourRefs.blue    = {cfg::COLOR_REF_BLUE[0], cfg::COLOR_REF_BLUE[1], cfg::COLOR_REF_BLUE[2]};
+    colourRefs.red     = {cfg::COLOR_REF_RED[0], cfg::COLOR_REF_RED[1], cfg::COLOR_REF_RED[2]};
+    colourRefs.none    = {cfg::COLOR_REF_NONE[0], cfg::COLOR_REF_NONE[1], cfg::COLOR_REF_NONE[2]};
+    colourRefs.maxDist = cfg::COLOR_MAX_DIST;
+    colourRefs.minC    = cfg::COLOR_MIN_C;
+    colourRefs.minLedC    = cfg::COLOR_MIN_LED_C;
+    colourRefs.maxLedDist = cfg::COLOR_MAX_LED_DIST;
+    colourRefs.maxMixErr   = cfg::COLOR_MAX_MIX_ERR;
+    colourRefs.minMixRatio = cfg::COLOR_MIN_MIX_RATIO;
+    colourRefs.minCubeC    = cfg::COLOR_MIN_CUBE_C;
+}
+
+bool colourInit() {
+    uint8_t id = 0;
+    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_MANUFACTURER, &id, 1)) {
+        out.print(F("# colour sensor: no answer at I2C 0x38 (port "));
+        out.print(cfg::COLOR_PORT);
+        out.println(cfg::COLOR_PORT >= 6 ? F(": check the cable)")
+                                         : F(": this port has NO I2C wires. It must go to port 6, 7 or 8)"));
+        return false;
+    }
+    out.print(F("# colour sensor: manufacturer id 0x"));
+    out.print(id, HEX);
+    out.println(id == 0xE0 ? F(" (ROHM BH1745, as expected), gain x16, LEDs on minus off") : F(" (unexpected!)"));
+    return id == 0xE0 && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_SYSTEM_CONTROL, 0xC0)     // reset
+        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL1, 0x00)      // 160 ms per measurement
+        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, 0x10 | cfg::COLOR_GAIN_BITS)   // measuring on
+        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL3, 0x02);     // datasheet: must be 0x02
+}
+
+const __FlashStringHelper* colourName(colorid::Colour c) {
+    switch (c) {
+        case colorid::Colour::Yellow: return F("YELLOW");
+        case colorid::Colour::Blue:   return F("BLUE");
+        case colorid::Colour::Red:    return F("RED");
+        case colorid::Colour::None:   break;
+    }
+    return F("NONE");
+}
+
+void ledSet(bool on) {
+    ledNow = on;
+    digitalWrite(cfg::COLOR_LED_PIN, on ? HIGH : LOW);
+}
+
+uint32_t lastTrustedColourMs = 0;
+
+void ledEngineStart(uint32_t now) {
+    lastTrustedColourMs = now;
+    ledEngine   = true;
+    havePrev    = false;
+    prevFresh   = false;
+    skipPairs   = 1;
+    ledSet(true);   // the measurement running now may be half on, half off: its pair is skipped below
+    lastValidMs = now;
+    lastPollMs  = now;
+}
+
+void ledEngineStop() {
+    ledEngine = false;
+    ledSet(true);
+}
+
+void ledBaseReset() {
+    for (uint8_t i = 0; i < 4; ++i) ledBase[i] = 0.0f;
+    ledBaseN = 0;
+}
+
+// While the engine runs: when the chip has a new measurement, read it and switch the LEDs for the
+// next one. With the measurement before, that is an on / off pair: returns true and its colour
+// (prints a C line). False: no new pair yet (or the sensor did not answer).
+bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
+    if (now - lastPollMs < cfg::COLOR_POLL_MS) return false;
+    lastPollMs = now;
+    uint8_t m2 = 0;
+    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, &m2, 1)) {
+        out.println(F("# colour sensor read failed (cable?): C or 0 retries"));
+        colourOk = colourLive = false;
+        ledEngineStop();
+        return false;
+    }
+    const bool fresh = (m2 & 0x80) != 0;   // VALID: a new measurement since the last look
+    if (!fresh) {
+        if (now - lastValidMs < cfg::COLOR_VALID_WAIT_MS) return false;
+        if (!validWarned) {
+            validWarned = true;
+            out.println(F("# colour: the chip never says VALID, reading by time instead"));
+        }
+    }
+    uint8_t b[8];
+    if (!i2cRead(cfg::COLOR_I2C_ADDR, COLOR_REG_DATA, b, sizeof(b))) return false;
+    uint16_t v[4];
+    for (uint8_t i = 0; i < 4; ++i) v[i] = static_cast<uint16_t>(b[2 * i] | (static_cast<uint16_t>(b[2 * i + 1]) << 8));
+    if (!fresh && havePrev && v[0] == prevMeas[0] && v[1] == prevMeas[1] && v[2] == prevMeas[2] &&
+        v[3] == prevMeas[3]) {
+        return false;   // read by time, but the same measurement again: wait for the new one
+    }
+    lastValidMs = now;
+    if (fresh) anyFresh = true;
+    const bool thisOn = ledNow;
+    ledSet(!ledNow);   // the next measurement with the LEDs the other way
+    const bool pair    = havePrev && prevOn != thisOn;
+    const bool trusted = (fresh && prevFresh) || !anyFresh;   // both measured whole (VALID), if VALID works
+    uint16_t on[4], off[4];
+    for (uint8_t i = 0; i < 4; ++i) {
+        on[i]  = thisOn ? v[i] : prevMeas[i];
+        off[i] = thisOn ? prevMeas[i] : v[i];
+        prevMeas[i] = v[i];
+    }
+    havePrev  = true;
+    prevOn    = thisOn;
+    prevFresh = fresh;
+    if (!pair) return false;
+    if (skipPairs > 0) {   // the first pair after a start: one of them was half on, half off
+        --skipPairs;
+        return false;
+    }
+    bool sat = false;
+    float d[4];
+    for (uint8_t i = 0; i < 4; ++i) {
+        if (on[i] == 0xFFFF || off[i] == 0xFFFF) sat = true;
+        d[i] = static_cast<float>(on[i]) - static_cast<float>(off[i]);
+        if (d[i] < 0.0f) d[i] = 0.0f;
+    }
+    // The first good readings (pick: once the arm is out a little; C live: at once) = the background.
+    bool baseReading = false;
+    const bool wantBase = picker.wantsColour() ? picker.arm() >= cfg::PICK_LOOK_FROM_PULSES : colourLive;
+    if (wantBase && ledBaseN < cfg::COLOR_BASE_READINGS && trusted && !sat) {
+        for (uint8_t i = 0; i < 4; ++i) ledBase[i] += d[i] / cfg::COLOR_BASE_READINGS;
+        ++ledBaseN;
+        baseReading = true;
+        if (ledBaseN == cfg::COLOR_BASE_READINGS) {
+            out.print(F("# colour: background (LED light back with nothing in front) R,G,B,C = "));
+            for (uint8_t i = 0; i < 4; ++i) {
+                out.print(ledBase[i], 0);
+                out.print(i < 3 ? ',' : ' ');
+            }
+            out.println(F("- each reading = part of it + a cube colour"));
+        }
+    }
+    if (fresh && trusted && !sat) lastTrustedColourMs = now;
+    const bool baseReady = ledBaseN >= cfg::COLOR_BASE_READINGS;
+    const colorid::MixResult r = colorid::classifyMix(colourRefs, d, ledBase);
+    colour = (sat || !baseReady || !trusted) ? colorid::Colour::None : r.colour;
+    out.print(F("C,"));
+    out.print(now);
+    for (uint8_t i = 0; i < 4; ++i) {
+        out.print(',');
+        out.print(d[i], 0);
+    }
+    for (uint8_t i = 0; i < 3; ++i) {
+        out.print(',');
+        out.print(d[3] > 0.0f ? d[i] / d[3] : 0.0f, 2);
+    }
+    out.print(',');
+    if (sat)             out.print(F("SATURATED"));
+    else if (!baseReady || baseReading) out.print(F("BACKGROUND"));
+    else if (!trusted)   out.print(F("UNSURE"));
+    else                 out.print(colourName(colour));
+    out.print(',');
+    out.print(colourName(r.best));
+    out.print(',');
+    out.print(r.err, 3);
+    out.print(',');
+    out.print(r.next, 3);
+    out.print(',');
+    out.print(r.cubeC, 0);
+    out.print(',');
+    out.print(r.share, 2);
+    out.print(',');
+    out.print(armPos());
+    out.print(',');
+    out.print(on[3]);
+    out.print(',');
+    out.println(off[3]);
+    return true;
+}
+
+void printColourHeader() {
+    out.println(F("# C,t,R,G,B,clear (LEDs on minus off),r,g,b,colour,best fit,its error,next error,cube clear,"
+                  "background share,arm pulses,clear on,clear off"));
+}
+
+// Every loop: the engine runs while the pick looks for the cube, or C live is on.
+void endPick(uint32_t now);
+
+void updateColour(uint32_t now) {
+    const bool want = colourOk && (colourLive || picker.wantsColour());
+    if (want && !ledEngine) ledEngineStart(now);
+    if (!want && ledEngine) ledEngineStop();
+    if (picker.wantsColour() &&
+        (!colourOk || now - lastTrustedColourMs >= 1800)) {
+        picker.sensorLost();
+        endPick(now);
+        return;
+    }
+    if (!ledEngine) return;
+    colorid::Colour c = colorid::Colour::None;
+    if (ledEngineStep(now, c) && picker.wantsColour() && lastTrustedColourMs == now) picker.colour(c, now);
+}
+
+// ---------- Pick a cube (0 now, P after each cube line-up, src/core/pick.h) ----------
+uint8_t     extraIdx        = cfg::PICK_EXTRA_DEFAULT;
+
+long extraPulses() {   // cfg::PICK_EXTRA_CM in arm encoder pulses (the pulses per cm are a guess)
+    return static_cast<long>(cfg::PICK_EXTRA_CM[extraIdx] * cfg::PICK_PULSES_PER_CM_GUESS + 0.5f);
+}
+
+void printExtra() {   // "3.0 cm (168 pulses)"
+    out.print(cfg::PICK_EXTRA_CM[extraIdx], 1);
+    out.print(F(" cm ("));
+    out.print(extraPulses());
+    out.print(F(" pulses)"));
+}
+uint32_t    pickStartMs     = 0;
+uint32_t    lastPickMs      = 0;
+uint32_t    lastPickPrintMs = 0;
+pick::Phase lastPickPhase   = pick::Phase::Idle;
+long        closeAt         = 0;       // arm position when the jaws closed
+
+pick::Params pickParams() {
+    pick::Params p;
+    p.reachPwm    = cfg::PICK_REACH_PWM;
+    p.inPwm       = cfg::ARM_IN_PWM;
+    p.inPulses    = cfg::ARM_IN_STOP_PULSES + cfg::PICK_LIMIT_MARGIN;   // stops before loop()'s IN cut
+    p.gripPwm     = cfg::HW_GRIP_PWM;
+    p.closeMs     = cfg::GRIP_ON_CUBE_MS;
+    p.maxPulses   = cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES - cfg::PICK_LIMIT_MARGIN;
+    p.extraPulses = extraPulses();
+    p.lookFromPulses = cfg::PICK_LOOK_FROM_PULSES;
+    p.stuckMs     = cfg::PICK_STUCK_MS;
+    p.confirmMs   = cfg::PICK_CONFIRM_MS;
+    p.phaseMaxMs  = cfg::PICK_PHASE_MAX_MS;
+    return p;
+}
+
+const __FlashStringHelper* pickPhaseName(pick::Phase ph) {
+    switch (ph) {
+        case pick::Phase::Prep:    return F("PREP");
+        case pick::Phase::Reach:   return F("REACH");
+        case pick::Phase::Confirm: return F("CONFIRM");
+        case pick::Phase::Extra:   return F("EXTRA");
+        case pick::Phase::Close:   return F("CLOSE");
+        case pick::Phase::Retract: return F("RETRACT");
+        case pick::Phase::Done:    return F("DONE");
+        case pick::Phase::Failed:  return F("FAILED");
+        case pick::Phase::Idle:    break;
+    }
+    return F("IDLE");
+}
+
+const __FlashStringHelper* pickWhy(pick::Why w) {
+    switch (w) {
+        case pick::Why::NoCube:  return F("no cube colour seen all the way out (cube farther away, or not in front of the sensor?)");
+        case pick::Why::Stuck:   return F("the arm stopped moving (blocked? battery off?)");
+        case pick::Why::Timeout: return F("a step took too long");
+        case pick::Why::SensorLost: return F("colour measurements unavailable");
+        case pick::Why::Stopped: return F("stopped by a key");
+        case pick::Why::None:    break;
+    }
+    return F("-");
+}
+
+void printPickLine(uint32_t now, const pick::Out& o) {
+    out.print(F("P,"));
+    out.print(now);
+    out.print(',');
+    out.print(pickPhaseName(picker.phase()));
+    out.print(',');
+    out.print(picker.arm());
+    out.print(',');
+    out.print(o.arm);
+    out.print(',');
+    out.println(o.grip);
+}
+
+void armOff() {
+    pwm[2] = 0;
+    motorArm.setMotorPwm(0);
+}
+
+bool startPick(uint32_t now, bool follow) {
+    if (awaitingGripCheck || holding) {
+        out.println(F("Release the previous cube before starting another pickup."));
+        return false;
+    }
+    if (!armReferenced || !jawsReferenced) {
+        out.println(F("Set the stowed rack and open jaw references first (9 and 6)."));
+        return false;
+    }
+    if (!colourOk) colourOk = colourInit();
+    if (!colourOk) {
+        out.println(F("# pick: NOT started, the colour sensor does not answer (it is what finds the cube)"));
+        return false;
+    }
+    stopAll(now, F("pick starts"));
+    picker.setParams(pickParams());
+    gripCount();   // the count up to now
+    picker.start(armPos(), now, static_cast<uint16_t>(gripShutMs));
+    pickStartMs     = now;
+    lastPickMs      = now;
+    lastPickPrintMs = now;
+    lastPickPhase   = picker.phase();
+    ledBaseReset();
+    closeAt         = 0;
+    out.print(F("# pick: "));
+    printJaws();
+    out.println(gripShutMs > 0 ? F(": opening them by that much") : F(": not opening them"));
+    out.print(F("# pick: arm IN (if out, stopping short of its inner end) + jaws OPEN, then arm OUT at PWM "));
+    out.print(cfg::PICK_REACH_PWM);
+    out.print(F(" until the colour sensor sees a cube, "));
+    printExtra();
+    out.print(F(" more (X changes it), jaws CLOSE, arm IN"));
+    out.println(follow ? F(", then waits for an operator check. s or space stops") : F(". s or space stops"));
+    out.println(F("# P,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)"));
+    printColourHeader();
+    return true;
+}
+
+void cancelPick(const __FlashStringHelper* why) {
+    if (!picker.active()) return;
+    picker.stop();
+    jawsReferenced = false;
+    armOff();
+    gripRun(0);
+    out.print(F("# pick stopped ("));
+    out.print(why);
+    out.print(F("), arm left at "));
+    out.print(armPos());
+    out.println(F(" pulses: e brings it in (it stops before the inner end)"));
+}
+
+void endPick(uint32_t now) {
+    armOff();
+    gripRun(0);
+    if (picker.phase() != pick::Phase::Done) jawsReferenced = false;
+    const float s = (now - pickStartMs) / 1000.0f;
+    if (picker.phase() == pick::Phase::Done) {
+        awaitingGripCheck = true;
+        out.print(F("# Pickup motion finished for "));
+        out.print(colourName(picker.seen()));
+        out.print(F(" cube in "));
+        out.print(s, 1);
+        out.print(F(" s: seen at "));
+        out.print(picker.seenAt());
+        out.print(F(" pulses out, jaws closed at "));
+        out.print(closeAt);
+        out.print(F(", arm back in ("));
+        out.print(picker.endAt());
+        out.println(F(" pulses from its inner end)"));
+        if (picker.inShort()) {
+            out.println(F("# (the arm stopped coming in early: does the cube hit the body?)"));
+        }
+        out.println(F("# If the cube is held, press A to record your observation before driving."));
+        return;
+    }
+    out.print(F("# pick FAILED after "));
+    out.print(s, 1);
+    out.print(F(" s: "));
+    out.print(pickWhy(picker.why()));
+    out.print(F(". Arm at "));
+    out.print(picker.endAt());
+    out.print(F(" pulses"));
+    out.println(F(". g follows on, 0 tries again"));
+}
+
+void updatePick(uint32_t now) {
+    if (!picker.active()) return;
+    if (now - lastPickMs < cfg::PICK_PERIOD_MS) return;
+    lastPickMs = now;
+    const pick::Out o = picker.update(armPos(), now);
+    pwm[2] = o.arm * cfg::ARM_OUT_SIGN;
+    motorArm.setMotorPwm(pwm[2]);
+    const int16_t g = o.grip * cfg::GRIP_CLOSE_SIGN;
+    if (g != gripPwmNow) gripRun(g);
+    const pick::Phase ph = picker.phase();
+    if (ph != lastPickPhase) {
+        switch (ph) {
+            case pick::Phase::Reach:
+                out.println(lastPickPhase == pick::Phase::Confirm
+                                ? F("# pick: no cube colour this time (a glimpse): reaching on")
+                                : F("# pick: arm in, jaws open: reaching OUT, looking for a cube colour"));
+                break;
+            case pick::Phase::Confirm:
+                out.print(F("# pick: saw "));
+                out.print(colourName(picker.first()));
+                out.print(F(" at "));
+                out.print(picker.arm());
+                out.println(F(" pulses: arm stopped, looking again"));
+                break;
+            case pick::Phase::Extra:
+                out.print(F("# pick: "));
+                out.print(colourName(picker.seen()));
+                out.print(F(" cube confirmed at "));
+                out.print(picker.seenAt());
+                out.print(F(" pulses: going on to "));
+                out.print(picker.target());
+                out.println(picker.capped() ? F(" (cut at the OUT limit: the jaws will end SHORT of the cube; "
+                                                "it is too far out for the arm)")
+                                            : F(""));
+                break;
+            case pick::Phase::Close:
+                closeAt = picker.arm();
+                out.print(F("# pick: closing the jaws at "));
+                out.print(closeAt);
+                out.println(picker.extraShort() ? F(" pulses (the arm stopped short of its target: blocked?)")
+                                                : F(" pulses"));
+                break;
+            case pick::Phase::Retract:
+                if (picker.why() == pick::Why::None) {
+                    // The jaws stopped on the cube and squeezed it: count them where they touch it.
+                    if (gripShutMs > cfg::GRIP_TOUCH_CUBE_MS) gripShutMs = cfg::GRIP_TOUCH_CUBE_MS;
+                    out.println(F("# pick: jaws closed, arm IN"));
+                } else {
+                    out.print(F("# pick: "));
+                    out.print(pickWhy(picker.why()));
+                    out.println(F(". Arm IN first"));
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    if (!picker.active()) {
+        printPickLine(now, o);
+        lastPickPhase = ph;
+        endPick(now);
+        return;
+    }
+    if (ph != lastPickPhase || now - lastPickPrintMs >= cfg::PICK_REPORT_MS) {
+        lastPickPrintMs = now;
+        printPickLine(now, o);
+    }
+    lastPickPhase = ph;
+}
+
+void printHelp() {
+    out.print(F("# 1/q slot "));
+    out.print(cfg::DRIVE_LEFT_SLOT);
+    out.print(F(" (left wheel?) +/-, 2/w slot "));
+    out.print(cfg::DRIVE_RIGHT_SLOT);
+    out.print(F(" (right wheel?) +/-, 3/e slot "));
+    out.print(cfg::ARM_SLOT);
+    out.println(F(" arm OUT / IN (short pushes), 9 = the arm is fully IN now"));
+    out.print(F("# 4 gripper CLOSE, 5 OPEN (short pushes), 7 CLOSE fully, 8 OPEN fully, on DC output "));
+    out.print(cfg::DC_OUT_NAME[gripOut]);
+    out.println(F(", 6 = confirm jaws open, O = supervised 100 ms open pulse"));
+    out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
+    out.println(F("# s or space STOP, a faster, d slower, z wheel encoders to 0, p status, v, h"));
+    out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
+    out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
+    out.print(F("# m speed "));
+    for (uint8_t i = 0; i < cfg::FOLLOW_SPEED_CHOICES; ++i) {
+        out.print(cfg::FOLLOW_SPEED_PWM[i]);
+        out.print(F(" -> "));
+    }
+    out.print(cfg::FOLLOW_SPEED_PWM[0]);
+    out.println(F(" (line following and f b l r; a / d step by 20)"));
+    out.println(F("# k wheel speed control on/off (encoders make both wheels turn at the asked speed)"));
+    out.println(F("# o cube scan on/off while line following (ultrasonic: stops at a cube)"));
+    out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
+    out.println(F("# y straighten after the line-up on/off (turns back to the line's direction, then checks)"));
+    out.println(F("# P pick after the line-up on/off (arm out until the colour sensor sees the cube, a little more,"));
+    out.println(F("#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it 2/3/4/5 cm, C colour live"));
+    out.println(F("# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3"));
+}
+
+void printStatus(uint32_t now) {
+    out.print(F("# speed PWM "));
+    out.print(speedPwm);
+    out.print(F(", encoders "));
+    for (uint8_t i = 0; i < N; ++i) {
+        out.print(readPulses(i));
+        out.print(i + 1 < N ? ',' : ' ');
+    }
+    if (cfg::US_PORT != 0) {
+        out.print(F(", ultrasonic "));
+        out.print(usCm(), 1);
+        out.print(F(" cm"));
+    }
+    out.print(F(", arm "));
+    out.print(armPos());
+    out.print(F(" of "));
+    out.print(cfg::ARM_OUT_MAX_PULSES);
+    out.print(F(" pulses out"));
+    out.print(colourOk ? F(", colour sensor OK, ") : F(", colour sensor NOT answering, "));
+    gripCount();
+    printJaws();
+    if (holding) out.print(F(", HOLDING a cube"));
+    out.print(F(", line follow run "));
+    out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
+    out.print(F(" s, steering "));
+    out.print(steerIdx + 1);
+    out.println();
+    printTrims();
+    desk::endReply(now);
+}
+
+// The speed used by line following and f b l r, and what it means on the floor (with the speed
+// control on, the wheels turn at the asked speed whatever the battery).
+void printSpeed(uint32_t now) {
+    const float cmPerS = speedPwm * cfg::SPEED_PPS_PER_PWM * cfg::DRIVE_CM_PER_PULSE;
+    out.print(F("# speed PWM "));
+    out.print(speedPwm);
+    out.print(F(" of 255: about "));
+    out.print(cmPerS, 0);
+    out.print(F(" cm/s, a scan reading every "));
+    out.print(cmPerS * cfg::SCAN_PERIOD_MS / 1000.0f, 1);
+    out.print(F(" cm (scan and steering tuned at PWM "));
+    out.print(cfg::FOLLOW_SPEED_PWM[0]);
+    out.print(follower.active() ? F("). Line following keeps its speed until the next g")
+                                : F("). Used by the next g / f b l r"));
+    desk::endReply(now);
+}
+
+bool handle(char c, uint32_t now) {
+    const int16_t p = speedPwm;
+    const bool active = running || follower.active() || picker.active() ||
+                        step != Step::None || gripPwmNow != 0;
+    const bool wheelKey = c && strchr("12qwfblrg", c);
+    const bool mechanismKey = c && strchr("3e4567890OA", c);
+    if ((wheelKey || mechanismKey || strchr("kzdoxmtayPXC", c)) && active) {
+        out.println(F("# Busy; STOP before changing the operation."));
+        return true;
+    }
+    if (wheelKey && awaitingGripCheck) {
+        out.println(F("# Check the cube first. A accepts a visible hold; 8 releases it."));
+        return true;
+    }
+    if (wheelKey && (!armReferenced || armPos() > cfg::ARM_IN_STOP_PULSES + cfg::PICK_LIMIT_MARGIN)) {
+        out.println(F("# Confirm the rack is stowed before driving (9)."));
+        return true;
+    }
+    if (strchr("3e", c) && !armReferenced) {
+        out.println(F("# Set the rack reference (9) first."));
+        return true;
+    }
+    if (c && strchr("4578", c) && !jawsReferenced) {
+        out.println(F("# Confirm jaws open (6). O is a short supervised recovery pulse."));
+        return true;
+    }
+
+    switch (c) {
+        case 's':
+        case ' ':
+            if (follower.active()) stopFollow(now);
+            endStep(now, F("STOP command"));
+            cancelPick(F("STOP command"));
+            if (gripPwmNow) jawsReferenced = false;
+            gripStop();
+            stopAll(now, F("STOP command"));
+            out.print(F("# all motors off"));
+            desk::endReply(now);
+            return true;
+        case 'g':
+            if (follower.active()) {        // a held key repeats: don't restart the search
+                out.print(F("# already line following (s or space stops)"));
+                desk::endReply(now);
+            } else if (picker.active()) {   // the arm may be out: never drive off with it
+                out.print(F("# picking: wait for it to end, or s stops it (then e brings the arm in)"));
+                desk::endReply(now);
+            } else if (cfg::FOLLOW_USE_IMU && biasLeft > 0) {   // the heading is frozen while calibrating
+                out.print(F("# wait: gyro still calibrating (2 s), then press g again"));
+                desk::endReply(now);
+            } else {
+                endStep(now, F("line following starts"));
+                startFollow(now);
+            }
+            return true;
+        case 't':
+            runIdx = (runIdx + 1) % cfg::FOLLOW_RUN_CHOICES;
+            out.print(F("# line following run time "));
+            out.print(cfg::FOLLOW_RUN_MS[runIdx] / 1000);
+            out.print(F(" s"));
+            desk::endReply(now);
+            return true;
+        case 'x':
+            steerIdx = (steerIdx + 1) % cfg::FOLLOW_STEER_PRESETS;
+            out.print(F("# steering "));
+            out.print(steerIdx + 1);
+            out.print(F(" of "));
+            out.print(cfg::FOLLOW_STEER_PRESETS);
+            out.print(F(": soft "));
+            out.print(cfg::FOLLOW_SOFT_PWM[steerIdx]);
+            out.print(F(", hard "));
+            out.print(cfg::FOLLOW_HARD_PWM[steerIdx]);
+            desk::endReply(now);
+            return true;
+        case '1': start( p, 0, 0, cfg::HW_RUN_MS, now); return true;
+        case 'q': start(-p, 0, 0, cfg::HW_RUN_MS, now); return true;
+        case '2': start(0,  p, 0, cfg::HW_RUN_MS, now); return true;
+        case 'w': start(0, -p, 0, cfg::HW_RUN_MS, now); return true;
+        case '3':   // OUT, never past the OUT limit
+            if (armPos() >= cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES) {
+                out.print(F("# arm already at its OUT limit ("));
+                out.print(armPos());
+                out.print(F(" pulses): e brings it in"));
+                desk::endReply(now);
+            } else {
+                start(0, 0, cfg::ARM_OUT_SIGN * cfg::HW_ARM_PWM, cfg::HW_NUDGE_MS, now);
+            }
+            return true;
+        case '9':   // the arm is fully in now (by hand): nothing moves
+            setArmZero(now);
+            return true;
+        case 'e':   // IN, a short push, from anywhere (Munad, 10 Dec): it is up to whoever presses it
+            start(0, 0, -cfg::ARM_OUT_SIGN * cfg::ARM_IN_PWM, cfg::HW_NUDGE_MS, now);
+            return true;
+        case '4': gripPush( cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now); return true;    // CLOSE a bit
+        case '5':   // OPEN a bit (always: by hand, to correct the count if the jaws are not really open)
+            awaitingGripCheck = holding = false;
+            if (gripShutMs == 0) out.println(F("# (counted fully open already: only if they are NOT)"));
+            gripPush(-cfg::GRIP_CLOSE_SIGN * cfg::HW_GRIP_PWM, cfg::HW_GRIP_MS, now);
+            return true;
+        case '7': gripFull(true, now); return true;   // CLOSE fully (what is left by the count)
+        case '8':   // OPEN fully (only as far as they are closed, by the count)
+            awaitingGripCheck = holding = false;
+            gripFull(false, now);
+            return true;
+        case 'A':
+            if (awaitingGripCheck && armReferenced && jawsReferenced) {
+                awaitingGripCheck = false;
+                holding = true;
+                out.println(F("# Operator observed a held cube."));
+            }
+            return true;
+        case 'O':
+            awaitingGripCheck = holding = false;
+            jawsReferenced = false;
+            gripPush(-cfg::GRIP_CLOSE_SIGN * 75, 100, now);
+            return true;
+        case '6':
+            awaitingGripCheck = holding = false;
+            gripShutMs = 0;
+            jawsReferenced = true;
+            out.println(F("# Operator confirmed jaws open (no movement)."));
+            return true;
+        case 'f': start( p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'b': start(-p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'l': start(-p,  p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'r': start( p, -p, 0, cfg::HW_RUN_MS, now, true); return true;
+        case 'k':
+            speedCtl = !speedCtl;
+            if (!speedCtl && ctlActive) {   // switched off while moving: plain PWM from now on
+                ctlActive = false;
+                driveWheels(request[0], request[1], now);
+            }
+            printTrims();
+            desk::endReply(now);
+            return true;
+        case 'a':   // faster (letters, not [ ]: those need AltGr on a French keyboard)
+        case 'd':   // slower
+            if (c == 'a') speedPwm = (speedPwm > 255 - cfg::HW_PWM_STEP) ? 255 : speedPwm + cfg::HW_PWM_STEP;
+            else speedPwm = (speedPwm < cfg::HW_PWM_MIN + cfg::HW_PWM_STEP) ? cfg::HW_PWM_MIN : speedPwm - cfg::HW_PWM_STEP;
+            printSpeed(now);
+            return true;
+        case 'm': {   // the next slower speed of FOLLOW_SPEED_PWM, after the slowest back to the fastest
+            uint8_t next = cfg::FOLLOW_SPEED_PWM[0];
+            for (uint8_t i = 0; i < cfg::FOLLOW_SPEED_CHOICES; ++i) {
+                if (cfg::FOLLOW_SPEED_PWM[i] < speedPwm) {
+                    next = cfg::FOLLOW_SPEED_PWM[i];
+                    break;
+                }
+            }
+            speedPwm = next;
+            printSpeed(now);
+            return true;
+        }
+        case 'z':
+            endStep(now, F("encoders set to 0"));   // its position is counted from the encoders
+            noInterrupts();
+            for (uint8_t i = 0; i < 2; ++i) motor[i]->setPulsePos(0);   // wheels only: the arm keeps its home
+            interrupts();
+            if (ctlActive) {                 // the controllers count from the new zero
+                for (uint8_t i = 0; i < 2; ++i) wheelCtl[i].start(fwdPulses(i), now);
+            }
+            out.print(F("# wheel encoders set to 0 (the arm keeps its home)"));
+            desk::endReply(now);
+            return true;
+        case 'u':
+            usLive = (cfg::US_PORT != 0) && !usLive;
+            if (cfg::US_PORT == 0) out.print(F("# ultrasonic not plugged in (US_PORT = 0 in config.h)"));
+            else out.print(usLive ? F("# ultrasonic live ON") : F("# ultrasonic live OFF"));
+            desk::endReply(now);
+            return true;
+        case 'o':
+            scanOn = (cfg::US_PORT != 0) && !scanOn;
+            if (cfg::US_PORT == 0) out.print(F("# ultrasonic not plugged in (US_PORT = 0 in config.h)"));
+            else out.print(scanOn ? F("# cube scan ON (next g)") : F("# cube scan OFF (next g)"));
+            desk::endReply(now);
+            return true;
+        case 'j':
+            alignOn = !alignOn;
+            out.print(alignOn ? F("# gripper line-up after a cube ON (jaws ")
+                              : F("# gripper line-up after a cube OFF (stops where the scan decides) ("));
+            out.print(cfg::GRIP_BEHIND_US_CM, 1);
+            out.print(F(" cm behind the ultrasonic)"));
+            desk::endReply(now);
+            return true;
+        case 'y':
+            straightenOn = !straightenOn;
+            out.print(straightenOn ? F("# straighten after the line-up ON (turns back to the line's direction, then checks)")
+                                   : F("# straighten after the line-up OFF"));
+            desk::endReply(now);
+            return true;
+        case '0':   // pick NOW, from where the robot stands (no line-up)
+            if (picker.active()) {
+                out.print(F("# already picking (s or space stops)"));
+                desk::endReply(now);
+                return true;
+            }
+            if (follower.active()) stopFollow(now);
+            endStep(now, F("pick key"));
+            out.print(F("# pick NOW, from here"));
+            desk::endReply(now);
+            startPick(now, false);
+            return true;
+        case 'P':
+            pickOn = !pickOn;
+            out.print(pickOn ? F("# pick after each cube line-up ON") : F("# pick after each cube line-up OFF"));
+            desk::endReply(now);
+            return true;
+        case 'X':
+            extraIdx = (extraIdx + 1) % cfg::PICK_EXTRA_CHOICES;
+            out.print(F("# pick: after seeing the cube the arm goes "));
+            printExtra();
+            out.print(F(" more (cm from a guessed pulses per cm: arm not measured yet). Next pick"));
+            desk::endReply(now);
+            return true;
+        case 'C':
+            if (!colourOk) colourOk = colourInit();
+            colourLive = colourOk && !colourLive;
+            if (colourLive) {
+                ledBaseReset();
+                out.println(F("# colour live ON (LEDs on / off: one C line per measurement, 6 a second). The "
+                              "first ~1 s is the background: keep the cube AWAY until a line says it is taken"));
+                printColourHeader();
+            }
+            out.print(colourLive ? F("# C again stops") : F("# colour live OFF"));
+            desk::endReply(now);
+            return true;
+        case 'n':
+            lineLive = !lineLive;
+            lastLine = 0xFF;   // print the current state at once
+            out.print(lineLive ? F("# line follower live ON (port ") : F("# line follower live OFF (port "));
+            out.print(cfg::LINE_PORT);
+            out.print(')');
+            desk::endReply(now);
+            return true;
+        case 'i':
+            if (!imuOk) imuOk = imuInit();
+            imuLive = imuOk && !imuLive;
+            out.print(imuLive ? F("# IMU live ON") : F("# IMU live OFF"));
+            desk::endReply(now);
+            return true;
+        case 'c':
+            if (!imuOk) imuOk = imuInit();
+            if (imuOk) {
+                biasLeft = cfg::IMU_BIAS_SAMPLES;
+                biasSum  = 0.0f;
+                out.print(F("# IMU: calibrating, keep the robot STILL for 2 s"));
+            } else {
+                out.print(F("# IMU not found (colour sensor live is capital C)"));
+            }
+            desk::endReply(now);
+            return true;
+        case 'p':
+            printStatus(now);
+            return true;
+        case 'v':
+            out.print(F("# VER," CFG_FW_VERSION ",hw_robot," __DATE__ " " __TIME__));
+            desk::endReply(now);
+            return true;
+        case 'h':
+        case '?':
+            printHelp();
+            return true;
+        default:
+            return false;   // note: '+' is never a command (the Bluetooth module's "+ERROR01")
+    }
+}
+
+}  // namespace
+
+void setup() {
+    desk::begin();
+    applyPwm();   // all off
+    initSpeedCtl();
+
+    // PWM frequency: left at the Arduino default (about 490 Hz) on every slot. Makeblock's examples
+    // switch timers 1 and 2 (slots 1 and 3) to 8 kHz but not timer 4 (slot 2), so the two drive
+    // wheels got different PWM: on 30 Nov the slot 1 wheel did not start at PWM 80 while the
+    // slot 2 wheel did (220 pulses in 1.5 s). Same frequency = the same PWM means the same push.
+
+    attachInterrupt(motor[0]->getIntNum(), onEncoder<0>, RISING);
+    attachInterrupt(motor[1]->getIntNum(), onEncoder<1>, RISING);
+    attachInterrupt(motor[2]->getIntNum(), onEncoder<2>, RISING);
+    gripRun(0);  // Only the dedicated 4B jaw channel.
+    colourPower();   // it answers once the banner below has been printed
+    gripShutMs = 0;  // estimate disabled until the operator confirms open
+    armZero = readPulses(2);   // idle snapshot only; 9 establishes the reference
+
+    out.println();
+    out.println(F("# ColonyAFIS hw_robot " CFG_FW_VERSION ": motors, encoders, ultrasonic, line follower, IMU"));
+    out.print(F("# slots: left wheel "));
+    out.print(cfg::DRIVE_LEFT_SLOT);
+    out.print(F(", right wheel "));
+    out.print(cfg::DRIVE_RIGHT_SLOT);
+    out.print(F(", arm motor slot "));
+    out.print(cfg::ARM_SLOT);
+    out.print(F(", gripper on DC output "));
+    out.print(cfg::DC_OUT_NAME[cfg::GRIP_DC_OUT]);
+    if (cfg::US_PORT == 0) {
+        out.println(F("; ultrasonic not plugged in"));
+    } else {
+        out.print(F("; ultrasonic port "));
+        out.print(cfg::US_PORT);
+        out.print(F(" pin "));
+        out.println(cfg::US_PIN);
+    }
+    out.print(F("# line follower port "));
+    out.print(cfg::LINE_PORT);
+    out.print(F(" (pins "));
+    out.print(cfg::LINE_PIN_S1);
+    out.print(',');
+    out.print(cfg::LINE_PIN_S2);
+    out.print(F("), IMU port "));
+    out.print(cfg::IMU_PORT);
+    out.print(F(", colour sensor port "));
+    out.println(cfg::COLOR_PORT);
+    out.print(F("# config: wheel signs left "));
+    out.print(cfg::DRIVE_LEFT_SIGN);
+    out.print(F(" right "));
+    out.print(cfg::DRIVE_RIGHT_SIGN);
+    out.print(cfg::LINE_S1_IS_LEFT ? F(", S1 = left eye") : F(", S1 = right eye"));
+    out.print(cfg::FOLLOW_DIRECTION > 0 ? F(", line following drives ball first")
+                                        : F(", line following drives wheels first"));
+    out.print(cfg::FOLLOW_EYE_ON_LINE == 'R'   ? F(", right eye on the line")
+              : cfg::FOLLOW_EYE_ON_LINE == 'L' ? F(", left eye on the line")
+                                               : F(", either eye on the line"));
+    out.println(cfg::LINE_EYES_WIDER_THAN_LINE ? F(", eyes wider than the line (zig-zag on its edge)")
+                                               : F(", eyes closer than the line"));
+    out.println(cfg::FOLLOW_USE_IMU ? F("# line following uses the IMU (start sweep, turned-too-much stop)")
+                                    : F("# line following does NOT use the IMU (sweep by wheel pulses)"));
+    out.println(speedCtl ? F("# wheel speed control ON (k switches it)")
+                         : F("# wheel speed control OFF (k switches it)"));
+    out.println(scanOn ? F("# cube scan while line following ON (o switches it)")
+                       : F("# cube scan OFF (ultrasonic not plugged in)"));
+    out.print(alignOn ? F("# gripper line-up after a cube ON (j switches it), jaws ")
+                      : F("# gripper line-up after a cube OFF (j switches it), jaws "));
+    out.print(cfg::GRIP_BEHIND_US_CM, 1);
+    out.println(F(" cm behind the ultrasonic"));
+    out.println(straightenOn ? F("# straighten after the line-up ON (y switches it)")
+                             : F("# straighten after the line-up OFF (y switches it)"));
+    out.print(pickOn ? F("# pick after the line-up ON (P switches it), ") : F("# pick after the line-up OFF (P switches it), "));
+    printExtra();
+    out.println(F(" more after the colour sensor sees the cube (X)"));
+    out.println(F("# Rack and jaws are unreferenced at startup. Keys 9 and 6 confirm their physical references."));
+    out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
+    out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
+    printHelp();
+
+    pinMode(cfg::LINE_PIN_S1, INPUT);
+    pinMode(cfg::LINE_PIN_S2, INPUT);
+    Wire.begin();
+    Wire.setWireTimeout(cfg::I2C_TIMEOUT_US, true);
+    imuOk    = imuInit();
+    colourOk = colourInit();
+    // Gyro calibration starts by itself: line following uses the heading (start sweep, "turned too
+    // much" stop), and without the bias it drifts a few degrees every second. The board restarts
+    // when the monitor opens, a moment when nobody is touching the robot. c redoes it any time.
+    // Only when line following uses the IMU (cfg::FOLLOW_USE_IMU).
+    if (cfg::FOLLOW_USE_IMU && imuOk) {
+        biasLeft = cfg::IMU_BIAS_SAMPLES;
+        biasSum  = 0.0f;
+        out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s"));
+    }
+    lastImuMs = millis();
+}
+
+void loop() {
+    desk::poll(millis(), handle);
+    const uint32_t now = millis();
+    updateFollow(now);
+    updateStep(now);
+    updatePick(now);
+    updateGrip(now);
+    updateSpeedCtl(now);
+
+    if (pwm[2] * cfg::ARM_OUT_SIGN > 0 &&
+        armPos() >= cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES) {   // whatever drives it
+        if (running) stopAll(now, F("arm at its OUT limit"));
+        else if (picker.active()) cancelPick(F("arm at its OUT limit"));
+        else armOff();
+    }
+    if (armReferenced && pwm[2] * cfg::ARM_OUT_SIGN < 0 &&
+        armPos() <= cfg::ARM_IN_STOP_PULSES) {   // the pick never goes into the inner end (it stops at 30)
+        if (picker.active()) cancelPick(F("arm at its inner limit"));
+        else stopAll(now, F("rack reached its inner travel margin"));
+    }
+    if (armReferenced && armPos() < 0) { armReferenced = false; armOff(); }
+    if (running) {
+        if (now - runStartMs >= runLimitMs) {
+            stopAll(now, F("time up"));
+        } else if (now - lastReportMs >= cfg::HW_REPORT_MS) {
+            report(now);
+        }
+    }
+
+    if (usLive && !scanning && now - lastUsMs >= 200) {   // the scan pings while following
+        lastUsMs = now;
+        out.print(F("U,"));
+        out.print(now);
+        out.print(',');
+        out.println(usCm(), 1);
+    }
+
+    updateColour(now);
+
+    if (lineLive) {
+        const uint8_t s = readLine();
+        if (s != lastLine || now - lastLineMs >= 500) {
+            lastLine   = s;
+            lastLineMs = now;
+            out.print(F("N,"));
+            out.print(now);
+            out.print(',');
+            out.print((s >> 1) & 1);
+            out.print(',');
+            out.println(s & 1);
+        }
+    }
+
+    if (imuOk && now - lastImuMs >= cfg::IMU_PERIOD_MS) {
+        const float dt = (now - lastImuMs) / 1000.0f;
+        lastImuMs = now;
+        if (!imuSample()) {
+            out.println(F("# IMU read failed (cable?) - i to retry"));
+            imuOk = imuLive = false;
+            return;
+        }
+        if (biasLeft > 0) {                       // calibrating: average gz while still
+            biasSum += gyro(2);
+            if (--biasLeft == 0) {
+                gyroBiasZ  = biasSum / cfg::IMU_BIAS_SAMPLES;
+                headingDeg = 0.0f;
+                out.print(F("# IMU: gyro z bias "));
+                out.print(gyroBiasZ, 3);
+                out.println(F(" deg/s, heading set to 0"));
+            }
+        } else {
+            headingDeg += (gyro(2) - gyroBiasZ) * dt;
+        }
+        if (imuLive && now - lastImuPrintMs >= 200) {
+            lastImuPrintMs = now;
+            out.print(F("G,"));
+            out.print(now);
+            for (uint8_t i = 0; i < 3; ++i) {
+                out.print(',');
+                out.print(acc(i), 3);
+            }
+            for (uint8_t i = 0; i < 3; ++i) {
+                out.print(',');
+                out.print(gyro(i), 2);
+            }
+            out.print(',');
+            out.println(headingDeg, 1);
+        }
+    }
+}

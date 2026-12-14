@@ -1,0 +1,490 @@
+#pragma once
+// ColonyAFIS - every tunable number lives here, in one place.
+// Units: cm, seconds, degrees unless stated. "TBD" = replace when the real robot exists.
+
+#include <stdint.h>
+
+// The robot's mechanical dimensions (size, wheels, arm, sensor positions) live in their own
+// file, owned by the mechanical designer. They are part of cfg like everything else.
+#include "robot_design.h"
+
+namespace cfg {
+
+// ---------- Firmware identity ----------
+// A macro, not a constexpr array, so the robot can print it with F(...) and keep it in flash
+// instead of SRAM.
+#define CFG_FW_VERSION "0.3.0"
+
+// ---------- Serial / Bluetooth ----------
+constexpr uint32_t SERIAL_BAUD = 115200;   // USB serial monitor
+// Bluetooth: Makeblock dual-mode module in the MegaPi's onboard wireless socket, Android phone.
+// Desk test 1 (hw_link, 26 Nov 2026): the module's bytes arrive on Serial3 as clean text at 115200.
+// While no phone is connected the module answers what it receives with "ERROR01" (it reads it as
+// setup commands), so the code must never echo unknown Bluetooth bytes back to Bluetooth.
+constexpr uint8_t  BT_SERIAL_PORT = 3;      // Serial3 = pins 14/15 (confirmed)
+constexpr uint32_t BT_BAUD        = 115200; // confirmed
+
+// ---------- MegaPi sensor ports (RJ25 sockets 5-8 on the "MegaPi Shield for RJ25") ----------
+// Fixed board wiring, from Makeblock's MeMegaPi.cpp (mePort table): each port has two signal pins.
+// Port 5 = 16/17 (also Serial2), 6 = A8/A9, 7 = A10/A11, 8 = A13/A12. Arduino Mega: A0 = 54.
+constexpr uint8_t MEGAPI_PORT_PIN1[9] = {0, 0, 0, 0, 0, 16, 62, 64, 67};  // index = port number
+constexpr uint8_t MEGAPI_PORT_PIN2[9] = {0, 0, 0, 0, 0, 17, 63, 65, 66};
+
+// ---------- Side ultrasonic (Me Ultrasonic, one signal pin = the port's second pin) ----------
+// Desk test 4 (27 Nov 2026): port 6, signal on its second pin (63 = A9); on port 6 again now, see below. Measured 10.2 cm at 10 cm
+// and 30.0 cm at 30 cm. Port 5 (the shield's serial port, via its 2x2 socket) gave no echo on either
+// pin: 15-23 us blips at 10 cm, pin 17 resting HIGH. Suspect the 2x2 corner of the shield.
+// 30 Nov 2026: on the assembled robot it was plugged into port 7 (Munad); port 6 now has the IMU.
+// 4 Dec 2026: port 7 now has the line follower. 9 Dec 2026 (Munad): ultrasonic on port 8 (pin 66) in the
+// morning, then on port 6 (signal on its second pin, 63 = A9) for the afternoon runs (IMU moved to port 5).
+// 0 = not plugged in: hw_robot never pings, hw_ultrasonic refuses to build.
+constexpr uint8_t  US_PORT          = 6;
+constexpr uint8_t  US_PIN           = MEGAPI_PORT_PIN2[US_PORT];
+constexpr uint16_t US_MAX_CM        = 60;    // farther echoes count as "no echo"
+constexpr uint32_t US_TIMEOUT_US    = US_MAX_CM * 58UL + 200UL;  // 3680 us: the longest a read may block
+constexpr uint16_t US_DESK_PERIOD_MS = 50;   // desk test 4: 20 readings a second
+constexpr uint8_t  US_STEP_SAMPLES  = 5;     // readings per ruler position in step mode (median kept)
+constexpr float    US_STEP_CM       = 1.0f;  // ruler step between positions in step mode
+
+// ---------- SCAN: cube or robot by apparent width (src/core/scan.h; desk test 4, tests/results/2026-11-27_ultrasonic.csv) ----------
+// Desk test 4, sensor still: a 3 cm cube looks 6-9 cm wide at 8-14 cm; a 16 cm flat object looks ~23 cm
+// wide at 10 cm (the echo reaches ~3.5 cm past each end). Edge readings come out up to ~5 cm too long.
+// 9 Dec 2026 on the robot, driving (tests/results/2026-12-09_cube_scan.csv): a cube at 11.5-12 cm looked
+// 8.5 cm wide; objects at 19-20 cm looked 10.8 and 13.9 cm wide, and one of them was a box much bigger
+// than a cube. The first rule (subtract the beam's widening, 2 x distance x 0.25 = 10 cm at 20 cm) stopped
+// at both. A cube can be anywhere in the deposit, up to ~20 cm from the sensor (Munad, 9 Dec).
+// Later runs: cubes at 18-20 cm looked 9.5-12.7 cm wide, mostly because of their edge readings (2-4 cm
+// farther than the cube); a box's flat face reads the same distance all along. So the cube test uses the
+// CORE width (readings within 3 cm of the distance): cubes 7.5-11.0 cm at 18-21 cm, 5.5-9.9 cm nearer;
+// the box 12-14 cm. A tilted cube far away answers only now and then (FAINT start below) or not at all.
+constexpr uint16_t SCAN_PERIOD_MS        = 50;     // desk test 4's rate; ~1.05 cm apart at PWM 140
+constexpr float    SCAN_MIN_VALID_CM     = 3.0f;   // plan: shorter readings are not trusted
+constexpr float    SCAN_MAX_CM           = 25.0f;  // farther: not in the deposit (room, other robot's side)
+constexpr uint8_t  SCAN_START_READINGS   = 2;      // plan: an object starts after 2 readings that count...
+constexpr uint8_t  SCAN_START_GAPS       = 1;      // ...with 1 miss allowed between (9 Dec: a cube's echo
+                                                   //    came back only every other reading)
+constexpr uint8_t  SCAN_WEAK_HITS        = 3;      // or FAINT: 3 readings that count within 8 readings,
+constexpr uint8_t  SCAN_WEAK_WINDOW      = 8;      //   all within 3 cm of each other (9 Dec: a tilted cube
+constexpr float    SCAN_WEAK_SPREAD_CM   = 3.0f;   //   at 22 cm answered 23.4 . . 22.9 . . . 21.8 21.3)
+constexpr uint8_t  SCAN_END_MISSES       = 3;      // plan: and ends after 3 misses in a row
+constexpr float    SCAN_CORE_BAND_CM     = 3.0f;   // core width: readings at most 3 cm beyond the distance
+constexpr float    SCAN_NOISE_MAX_CM     = 4.0f;   // width seen below this: stray echoes (cube: 6-9)
+constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // core width up to this at 12 cm: CUBE (cube 8.5; box 13.8)
+constexpr float    SCAN_CUBE_REF_CM      = 12.0f;  // the distance SCAN_CUBE_MAX_CM is for
+constexpr float    SCAN_CUBE_GROW_PER_CM = 0.10f;  // cube limit +0.10 cm per cm farther: 11.8 cm at 20 cm
+constexpr float    SCAN_ROBOT_MIN_CM     = 18.0f;  // from this: ROBOT (16 cm ruler: 23); between: OBSTACLE
+constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube (cubes up to ~20 cm away)
+
+// ---------- Gripper line-up after a CUBE (src/core/align.h; hw_robot key j) ----------
+// The robot drives (encoders) until the middle of the gripper jaws is level with the cube's middle:
+//     target = cube middle (scan) + GRIP_BEHIND_US_CM
+// Munad, 9 Dec 2026: the jaws' middle is ~8 cm behind the ultrasonic's middle (the point between its
+// two eyes). robot_design.h says 7 (ULTRASONIC_X_CM - ARM_X_CM): this is the measured value.
+// Tune it with a ruler after a line-up: jaws' middle d cm AHEAD of the cube's middle (farther along
+// the driving direction) -> make it d smaller; d cm short of it -> make it d bigger.
+constexpr float    GRIP_BEHIND_US_CM  = 8.0f;
+constexpr bool     ALIGN_DEFAULT      = true;   // j switches it (off: stop where the scan decided, as before)
+constexpr uint8_t  ALIGN_PERIOD_MS    = 10;     // check the position 100 times a second
+constexpr float    ALIGN_TOLERANCE_CM = 0.5f;   // close enough (a cube is 3 cm, the jaws are wider)
+constexpr int16_t  ALIGN_PWM          = 90;     // a move: this PWM request, both wheels (+ forward / - back)...
+constexpr int16_t  ALIGN_SLOW_PWM     = 60;     // ...this one for its last ALIGN_SLOW_ZONE_CM
+constexpr float    ALIGN_SLOW_ZONE_CM = 2.0f;
+constexpr float    ALIGN_COAST_CM     = 0.3f;   // first guess of the roll-on after a cut (then learned)
+constexpr float    ALIGN_MIN_MOVE_CM  = 0.1f;
+constexpr int16_t  ALIGN_BOOST_PWM    = 20;     // robot not moving for ALIGN_STALL_MS: +20 PWM...
+constexpr int16_t  ALIGN_MAX_PWM      = 170;    // ...up to this
+constexpr uint16_t ALIGN_STALL_MS     = 400;
+constexpr float    ALIGN_STILL_CM     = 0.05f;  // less than 1 encoder pulse in ALIGN_STILL_MS: stopped
+constexpr uint16_t ALIGN_STILL_MS     = 150;
+constexpr uint8_t  ALIGN_MAX_MOVES    = 5;      // then give up (and say so)
+constexpr uint16_t ALIGN_TIMEOUT_MS   = 6000;
+constexpr float    ALIGN_MAX_CM       = 12.0f;  // a target farther than this is a mistake: don't move
+
+// ---------- Straighten after the line-up (hw_robot key y; same src/core/align.h, in degrees) ----------
+// The robot zig-zags on the line's edge, so it stops a few degrees off the line, and the arm reaches
+// ~18 cm sideways: 5 deg off = the jaws ~1.6 cm along the line. 10 Dec logs (wheel requests): up to
+// ~8 deg at the stop, mostly turned right = jaws ahead. The line's direction = the robot's mean
+// heading (wheel encoders) over the last 1.5 s of following; the robot turns on the spot back to it.
+constexpr bool     STRAIGHTEN_DEFAULT   = true;
+constexpr uint8_t  LINE_DIR_PERIOD_MS   = 50;     // a heading sample while following...
+constexpr uint8_t  LINE_DIR_SAMPLES     = 30;     // ...the line's direction = the mean of the last 30 (1.5 s)
+constexpr uint8_t  LINE_DIR_MIN_SAMPLES = 6;      // fewer (followed too briefly): don't straighten
+constexpr uint16_t LINE_DIR_SKIP_MS     = 500;    // not the first 0.5 s after the line is found (still turning onto it)
+constexpr float    TURN_TOLERANCE_DEG   = 1.0f;   // close enough (1 deg = 0.3 cm at the jaws 18 cm away)
+constexpr int16_t  TURN_PWM             = 80;     // turning on the spot: left wheel -PWM, right +PWM...
+constexpr int16_t  TURN_SLOW_PWM        = 70;     // ...this for the last TURN_SLOW_ZONE_DEG
+constexpr float    TURN_SLOW_ZONE_DEG   = 4.0f;
+constexpr float    TURN_COAST_DEG       = 1.0f;   // first guess of the turn-on after a cut (then learned)
+constexpr float    TURN_MIN_MOVE_DEG    = 0.3f;
+constexpr float    TURN_STILL_DEG       = 0.2f;   // less than 1 encoder pulse (0.24 deg) in ALIGN_STILL_MS: stopped
+constexpr float    TURN_MAX_DEG         = 20.0f;  // more off than this: the line's direction must be wrong, don't turn
+
+// ---------- Colour sensor (Makeblock Me Color Sensor V1.0 = ROHM BH1745, I2C) ----------
+// Needs a port with a white (I2C) patch: 6, 7 or 8. The port's two plain pins switch the board
+// (Makeblock MeColorSensor.cpp): S1 = pin 1, HIGH = white LEDs on; S2 = pin 2, LOW = sensor powered.
+// 27 Nov 2026: port 8. 9 Dec: unplugged. 10 Dec (Munad): plugged into PORT 5, the closest to the
+// gripper it rides on, but port 5 has no I2C (white) wires, so it could not answer there (the IMU did
+// not answer on port 5 either). Then (Munad, 10 Dec) ports 5 and 7 swapped: colour sensor on PORT 7,
+// line follower on port 5. hw_color refuses to build while it shares US_PORT.
+constexpr uint8_t  COLOR_PORT       = 7;
+constexpr uint8_t  COLOR_LED_PIN    = MEGAPI_PORT_PIN1[COLOR_PORT];   // port 7: 64
+constexpr uint8_t  COLOR_POWER_PIN  = MEGAPI_PORT_PIN2[COLOR_PORT];   // port 7: 65, LOW = on
+constexpr uint8_t  COLOR_I2C_ADDR   = 0x38;
+constexpr uint16_t COLOR_PERIOD_MS  = 200;    // the chip measures every 160 ms; read a little slower
+constexpr uint8_t  COLOR_SAMPLES    = 20;     // plan: each cube and card read 20 times
+constexpr uint8_t  COLOR_SETTLE_READS = 2;    // after switching the LEDs or gain, skip 2 readings (400 ms):
+                                              // the chip's measurement running at the switch is mixed
+constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instead of hanging the loop
+// Distance sweep (30 Nov 2026, tests/results/2026-11-30_color_distance.csv, no light shield): the cubes'
+// fingerprints are furthest apart at 1 cm, still well apart at 1.5 cm, limit 2 cm; from 3 cm the room light wins.
+// Territory cards (tests/results/2026-11-30_color_card_height.csv): also best at 1 cm; yellow-orange is the
+// closest pair, and at 3 cm orange-red and green-black run together.
+// The sensor face must be this far from the cube face, and this high above the card (a mechanical requirement).
+constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
+constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
+// Cube colours (hw_robot's pick, src/core/color_id.h). Fingerprint = r, g, b = R/C, G/C, B/C (the colour
+// without the brightness), from the 30 Nov sweep above: the cubes at 1 cm, gain x1, LEDs on, and NONE =
+// nothing in front (room light). A reading is a cube when its nearest fingerprint is a cube's and it is
+// within COLOR_MAX_DIST of it. With these, yellow shows from ~2 cm, blue and red from ~1.5 cm, nothing at 3 cm.
+constexpr float    COLOR_REF_YELLOW[3] = { 7.10f, 9.86f,  1.23f};
+constexpr float    COLOR_REF_BLUE[3]   = { 2.88f, 8.93f, 10.99f};
+constexpr float    COLOR_REF_RED[3]    = {12.98f, 2.85f,  1.43f};
+constexpr float    COLOR_REF_NONE[3]   = { 5.89f, 8.06f,  2.98f};
+constexpr float    COLOR_MAX_DIST      = 3.0f;
+constexpr uint16_t COLOR_MIN_C         = 20;     // darker than this (LEDs off, sensor covered): none
+// LED method (what hw_robot's pick and C use since 10 Dec; src/core/color_id.h classifyLed): gain x16,
+// the LEDs switched on / off after every measurement, each measurement paired with the one before:
+// on minus off = only our own LED light back, the room light cancels. Why: on 10 Dec the sensor read
+// the cubes from ~3-4 cm (Munad) and, LEDs always on, saw yellow but not blue. 30 Nov at 4 cm, x16: LED
+// light back (clear) yellow card 554, red 210, black 65; the blue cube sends back ~1/4 of yellow's.
+constexpr uint8_t  COLOR_GAIN_BITS     = 0x02;   // MODE_CONTROL2 gain: 0x00 x1, 0x01 x2, 0x02 x16
+constexpr float    COLOR_MIN_LED_C     = 40.0f;  // less LED light back (clear, x16): nothing in front
+constexpr float    COLOR_MAX_LED_DIST  = 3.5f;   // farther from every cube fingerprint: not a cube
+constexpr uint8_t  COLOR_POLL_MS       = 5;      // ask the chip "new measurement?" (VALID bit) this often
+constexpr uint16_t COLOR_VALID_WAIT_MS = 250;    // no VALID for this long: read anyway (160 ms per measurement)
+// The BACKGROUND: the LED light back while nothing is in front yet (on the desk R, G, B, C about 3500,
+// 5700, 3700, 500: as much as a cube), averaged over the first readings of the reach (once the arm is
+// PICK_LOOK_FROM_PULSES out), or of C live. It is NOT taken off: a cube in front hides part of it, and
+// subtracting it lost blue (10 Dec evening). Each reading is fitted as part background + a cube colour
+// (color_id.h classifyMix); the limits below were set on that day's log (blue, yellow, red picks).
+constexpr uint8_t  COLOR_BASE_READINGS = 2;
+constexpr float    COLOR_MAX_MIX_ERR   = 0.12f;  // worse fit (relative error) = not a cube (cubes 0.01-0.11)
+constexpr float    COLOR_MIN_MIX_RATIO = 1.8f;   // the next colour must fit this many times worse (cubes 1.9+)
+constexpr float    COLOR_MIN_CUBE_C    = 120.0f; // less clear light from the cube = not one (cubes 120-1600)
+
+// ---------- IMU (Me 3-Axis Accelerometer and Gyro = MPU-6050, I2C 0x68) ----------
+// 9 Dec 2026 (Munad): moved from port 6 to port 5, where it did NOT answer (port 5 has no I2C wires).
+// 10 Dec (Munad): moved to port 8 (I2C). It needs port 6, 7 or 8 (the number is only for messages).
+constexpr uint8_t  IMU_PORT         = 8;
+constexpr uint8_t  IMU_I2C_ADDR     = 0x68;
+constexpr uint8_t  IMU_DLPF_CFG     = 3;      // plan: on-chip low-pass 44 Hz
+constexpr float    IMU_GYRO_LSB_PER_DPS = 65.5f;    // +-500 deg/s range (datasheet)
+constexpr float    IMU_ACC_LSB_PER_G    = 16384.0f; // +-2 g range (datasheet)
+constexpr uint16_t IMU_PERIOD_MS    = 10;     // read and integrate the gyro 100 times a second
+constexpr uint16_t IMU_BIAS_SAMPLES = 200;    // gyro bias = average of 2 s standing still
+
+// ---------- Line follower (Me Line Follower V2.2: two digital outputs, 0 = black, 1 = white) ----------
+// Desk test 1 Dec 2026 on port 5: works, reads a 1 cm line (both eyes black when centred).
+// 4 Dec 2026, robot complete (Munad): port 7, at the ball end, about 2 cm above the mat.
+// Measured 8 Dec (Munad): eyes 12 cm ahead of the point between the wheels, 1.3 cm to the right,
+// about 1 cm apart, 1.5 cm above the mat.
+// 10 Dec (Munad): moved to PORT 5 (swapped with the colour sensor, which needs port 7's I2C). Port 5
+// is the shield's serial port: fine for the line follower's two inputs (desk test 1 Dec), but the
+// ultrasonic got no echo there (27 Nov). S1 / S2 are the module's own outputs: same eyes on any port.
+constexpr uint8_t  LINE_PORT        = 5;
+constexpr uint8_t  LINE_PIN_S1      = MEGAPI_PORT_PIN1[LINE_PORT];   // 16
+constexpr uint8_t  LINE_PIN_S2      = MEGAPI_PORT_PIN2[LINE_PORT];   // 17
+// Which eye is S1. Left/right = as seen standing behind the robot (wheel end), looking towards the
+// ball. The 4 Dec n test said "line under the left eye -> S1 = 0", but that left was most likely
+// seen from the front. The line following runs of 4 Dec (logs/device-monitor-261204-164837.log)
+// show the opposite: while the robot turned left (IMU heading going up, front swinging left) the
+// line slid from S2 to S1, i.e. towards the robot's right, so S1 is the RIGHT eye.
+constexpr bool     LINE_S1_IS_LEFT  = false;
+// Same test: with the line between the eyes both read white, and sliding from one eye to the
+// other passes through white-white (0.44 s), so the eyes are farther apart than the 1 cm line.
+constexpr bool     LINE_EYES_WIDER_THAN_LINE = true;
+
+// ---------- Motor slots (MegaPi encoder drivers, MeEncoderOnBoard) ----------
+// The front is the ball (caster) end; the drive wheels are at the rear. Left/right = as seen
+// standing behind the robot, looking towards the ball.
+// 4 Dec 2026 (robot complete): left wheel in slot 2, right in slot 1. 8 Dec, after the second
+// motor change, hw_robot key 1 (slot 2) turned the RIGHT wheel and key 2 (slot 1) the LEFT one
+// (Munad, logs/device-monitor-261208-144818.log): the cables were swapped, so now
+// left = slot 1, right = slot 2. Keys 1 (left) and 2 (right) check it.
+constexpr uint8_t  DRIVE_LEFT_SLOT  = 1;
+constexpr uint8_t  DRIVE_RIGHT_SLOT = 2;
+constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, under the body (Munad, 30 Nov)
+// Arm motor in slot 3 confirmed again by Munad, 4 Dec 2026 (desk test hw_arm).
+// Arm direction (Munad, 10 Dec, hw_robot key 3): a positive PWM moves the arm OUT (away from the
+// body); its encoder counts up then (9 Dec logs).
+constexpr int8_t   ARM_OUT_SIGN     = 1;
+// Arm travel (Munad, 10 Dec, logs/device-monitor-261210-143219.log): the INNER end is a hard stop
+// (the 7th e push moved only 34 pulses: stalled there). From it, 8 pushes of 3 reach the OUT limit,
+// which the arm must never pass (no hard stop there): encoder -565 -> ~+290 = ~850 pulses (8 pushes
+// of 99-109, plus a few pulses of roll after each). An OUT move is cut when it reaches the limit.
+constexpr int16_t  ARM_OUT_MAX_PULSES    = 840;   // OUT limit from the inner end (~850 measured, a little inside)
+constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
+// 10 Dec (Munad): driving the arm INTO its inner end (homing on it, retracting until it stalls) damages
+// the hardware. So nothing homes on it: 0 = the arm at start-up or at key 9 ("it is in now"), and 0
+// moves along whenever the arm goes farther in. The pick stops ARM_IN_STOP_PULSES (+ margin) before
+// 0. The e key is NOT cut (Munad, 10 Dec: the arm cannot be pushed in by hand), so it is up to the
+// person pressing it. If 0 is not really the inner end, the OUT limit is off by as much: bring the
+// arm fully in first.
+constexpr uint8_t  ARM_IN_PWM            = 100;   // IN moves, e and the pick (it moved at 100 on 9 Dec)
+constexpr int16_t  ARM_IN_STOP_PULSES    = 20;    // the pick's IN moves are cut this far out (it rolls on 2-3 pulses)
+// Gripper jaws: a plain DC motor, 2 wires, on one of the 2-wire DC outputs next to the driver slots
+// (Munad, 10 Dec: "below slot 4", label not known). Each slot's driver has two channels, A and B;
+// B is the channel of the slot's encoder-motor socket (wheels in slots 1 and 2, arm in slot 3), so
+// the free outputs are 4A, 4B, 1A, 2A, 3A. Pins from Makeblock's MeMegaPi.cpp (megapi_dc_Port):
+// direction 1, direction 2, PWM (A2 = 56 ... A5 = 59). hw_robot key 6 tries the next one.
+// 10 Dec photo: the gripper plug is in the green terminal under PORT4, and slot 4 has NO driver module
+// yet: nothing can drive it until one (like slots 1-3) is plugged in.
+// Driven with digitalWrite / analogWrite only: Makeblock's MeMegaPiDCMotor class would change the
+// PWM timers the wheels use (unequal wheels again, see setup() in hw_robot).
+constexpr uint8_t  DC_OUT_COUNT = 5;
+constexpr char     DC_OUT_NAME[DC_OUT_COUNT][3] = {"4A", "4B", "3A", "2A", "1A"};
+constexpr uint8_t  DC_OUT_DIR1[DC_OUT_COUNT]    = {57, 59, 47, 40, 33};
+constexpr uint8_t  DC_OUT_DIR2[DC_OUT_COUNT]    = {56, 58, 48, 41, 32};
+constexpr uint8_t  DC_OUT_PWM[DC_OUT_COUNT]     = { 4,  5,  6,  7, 11};
+// 10 Dec (Munad, driver module now in slot 4): the first push of logs/device-monitor-261210-142909.log,
+// +PWM on 4B, opened the jaws a little. So: output 4B, and +PWM = OPEN.
+constexpr uint8_t  GRIP_DC_OUT      = 1;      // index in the table above: 4B
+constexpr int8_t   GRIP_CLOSE_SIGN  = -1;     // -PWM closes the jaws
+// Sign that makes each wheel roll the robot FORWARD (towards the ball) for a positive request.
+// 8 Dec 2026, second pair of new motors, hw_robot keys 1 and 2 (Munad): a positive PWM rolls both
+// wheels AWAY from the ball (backwards). Encoders count up for a positive PWM on both.
+// PWM 140 for 0.7 s, one wheel at a time: slot 2 441-458 pulses, slot 1 443-445
+// (logs/device-monitor-261208-133721.log); later slot 2 386-403, slot 1 443-457 (...-134946.log);
+// 14:48: slot 2 (right wheel) 321-329, slot 1 (left wheel) 386-390 (...-144818.log).
+// f on the floor, both wheels (13:57): slot 2 420 pulses/s, slot 1 490.
+// The signs hold whichever wheel is in which slot: both motors roll backwards for +PWM.
+constexpr int8_t   DRIVE_LEFT_SIGN  = -1;
+constexpr int8_t   DRIVE_RIGHT_SIGN = -1;
+
+// ---------- Robot desk test (hw_robot) ----------
+// Speed for every hw_robot motor key and for line following (a faster, d slower), of 255.
+// 30 Nov: slot 2 wheel starts at 80, slot 1 not (then at 8 kHz). 4 Dec line following at 100:
+// the inner wheel of a turn got 65 and stalled, so the robot barely turned. At 140 it gets 105.
+constexpr uint8_t  HW_PWM_START     = 140;
+constexpr uint8_t  HW_PWM_STEP      = 20;     // a faster, d slower
+constexpr uint8_t  HW_PWM_MIN       = 60;
+static_assert(LINE_PORT != US_PORT && LINE_PORT != COLOR_PORT && US_PORT != COLOR_PORT &&
+              COLOR_PORT >= 6 && IMU_PORT >= 6 && IMU_PORT != COLOR_PORT &&
+              IMU_PORT != US_PORT && GRIP_DC_OUT == 1, "Conflicting MegaPi mapping");
+constexpr uint16_t HW_RUN_MS        = 700;    // every wheel command stops by itself after this (short: to see the direction)
+constexpr uint16_t HW_NUDGE_MS      = 400;    // the arm runs only this long: it may hit the end of the rack
+// Arm (3 out / e in) and gripper (4 / 5) keys: their own power, not the driving speed (m, a, d).
+// 9 Dec: the arm moved at PWM 100, ~140 encoder pulses/s.
+constexpr uint8_t  HW_ARM_PWM       = 120;
+constexpr uint8_t  HW_GRIP_PWM      = 120;
+constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the jaws may close on something
+// Fully open -> fully closed took 9 pushes of 300 ms at PWM 120 (Munad, 10 Dec,
+// logs/device-monitor-261210-143219.log) = 2.7 s. The jaws have no sensor, so hw_robot COUNTS how far
+// they are closed (ms closing minus ms opening: 0 = fully open ... GRIP_TRAVEL_MS = fully closed) and
+// 8 and the pick never open them more than that. Why: on 10 Dec (logs/device-monitor-261210-153636.log)
+// every pick opened them for 3 s even when they were open already, pushing them past fully open.
+// At start-up the jaws are taken as fully OPEN.
+constexpr uint16_t GRIP_TRAVEL_MS   = 2700;
+// The pick closes the jaws this long, from fully open, on the cube. 10 Dec (logs/device-monitor-
+// 261210-154552.log): 1.8 s closed on the cube but did not hold it (Munad: "needs to close more").
+// Now the whole travel: the jaws stop on the cube and the motor squeezes it for the rest.
+constexpr uint16_t GRIP_ON_CUBE_MS  = GRIP_TRAVEL_MS;
+// After closing on a cube, the count is set to where the jaws TOUCH it (not the whole close time: the
+// rest was squeezing, the jaws did not move), so the next opening stops at fully open, never past.
+// Not counted yet; 1.8 s did not hold the cube, so they touch at 1.8 s or later: 1.8 s is on the safe
+// side (the next opening may stop a little short of fully open, never past it). To count it: from fully
+// open, with a cube between the jaws, the number of 4 pushes (0.3 s) until they touch it.
+constexpr uint16_t GRIP_TOUCH_CUBE_MS = 1800;
+constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
+
+// ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------
+// Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor sees a cube colour (stop,
+// look again still), then PICK_EXTRA_CM farther (the sensor is ahead of the jaws' middle),
+// jaws CLOSE, arm IN, and line following again.
+constexpr bool     PICK_DEFAULT        = true;   // P switches it
+constexpr uint8_t  PICK_REACH_PWM      = 100;    // arm OUT while looking: ~150 pulses/s (9 Dec), slow so it stops in time
+constexpr uint16_t PICK_CONFIRM_MS     = 500;    // stopped at the first sight: the first on/off pair after this
+                                                 // decides (both its measurements made with the arm still)
+constexpr uint16_t PICK_STUCK_MS       = 400;    // arm going OUT, no encoder pulse this long: stuck
+constexpr uint16_t PICK_PHASE_MAX_MS   = 8000;   // the whole stroke takes ~6 s at PWM 100
+constexpr int16_t  PICK_LIMIT_MARGIN   = 10;     // the pick stops this far inside the OUT limit (the guard in loop() cuts there)
+constexpr int16_t  PICK_LOOK_FROM_PULSES = 60;   // ~1 cm: closer in, the sensor may see the robot's own blue parts
+// After the cube is seen: how much farther the arm goes. The colour sensor is ~3 cm ahead of the jaws'
+// middle, along the arm (Munad, 10 Dec), so 3 cm. X cycles the choices to tune it on the robot.
+// cm -> pulses: ~56 pulses per cm = 840 pulses for the 15 cm design stroke (robot_design.h). A GUESS
+// until the arm's travel is measured with a ruler (then 3 cm here is really 3 cm).
+constexpr float    PICK_PULSES_PER_CM_GUESS = 56.0f;
+constexpr uint8_t  PICK_EXTRA_CHOICES  = 4;
+constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.0f, 3.0f, 4.0f, 5.0f};
+constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 3 cm: the sensor-to-jaws distance
+constexpr uint16_t PICK_PERIOD_MS      = 10;
+constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
+
+// ---------- Wheels desk test (hw_wheels) ----------
+// The wheels keep turning until s or space; this is only a safety net if nobody stops them.
+constexpr uint16_t WHEELS_MAX_RUN_MS   = 10000;
+constexpr uint16_t WHEELS_REPORT_MS    = 500;    // one W line every 0.5 s while turning
+
+// ---------- Arm desk test (hw_arm) ----------
+// Each key press turns the arm motor for one short push, then it stops by itself: the rack may
+// reach its end, and a motor pushing against it heats up. Start gentle, go up with a.
+constexpr uint8_t  ARM_PWM_START       = 120;    // of 255; a faster, d slower (steps of HW_PWM_STEP)
+constexpr uint8_t  ARM_PUSH_CHOICES    = 4;
+constexpr uint16_t ARM_PUSH_MS[ARM_PUSH_CHOICES] = {100, 200, 400, 800};   // t picks the next one
+constexpr uint8_t  ARM_PUSH_DEFAULT    = 1;      // 200 ms
+
+// ---------- Line following, first try (hw_robot key g, src/core/line_follow.h) ----------
+// The robot rides one EDGE of the line: one eye on black, the other on white. Speed = the a/d speed.
+// +1: drive ball first (line follower at the ball end, ahead of the wheels). -1: wheels first.
+constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball end (Munad, 4 Dec)
+// Which eye rides on the black: 'R' = right eye on the line, left eye on white;
+// 'L' = the opposite; 'A' = whichever edge the start sweep finds first.
+// 'L' (9 Dec, tests/results/2026-12-09_line_follow.csv): the robot drifts slightly right, which
+// pulls it off the line on its own side when the LEFT eye rides the line (handled well: crossed
+// 1-2 %) but pushes it ACROSS the line when the right eye does (crossed 8-13 %, hard turns back).
+// Put down with the right eye on the line, the start sweep carries on until the left eye has it.
+// (On 4 Dec 'L' gave NO_LINE_FOUND, but the wheels hardly turned in that search: 4 and 0 pulses,
+// old motors. Then 'A' = whichever eye is on the line when g is pressed.)
+constexpr char     FOLLOW_EYE_ON_LINE  = 'L';
+constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
+// Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
+constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;
+// The line follower is 12 cm ahead of the axle, so 15 deg of spin moves it 12 x sin 15 = 3.1 cm
+// sideways: the start sweep covers about 3 cm each side of where the robot was put down.
+// Measured with the IMU heading (4 Dec: the pulse estimate below gave only about 5 deg).
+constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
+// IMU in line following. false = not used (Munad, 4 Dec: test the line follower alone for now):
+// the start sweep is measured in wheel pulses instead, and there is no "turned too much" stop.
+constexpr bool     FOLLOW_USE_IMU      = false;
+// The sweep in wheel pulses (average of both wheels), used without the IMU. 4 Dec: 32 pulses
+// turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 15 deg = 96.
+constexpr int32_t  FOLLOW_SWEEP_PULSES = 96;
+// g/G local search. At 12 cm ahead of the axle, 8 degrees spans about 17 mm each way.
+constexpr float    LINE_SEEK_DEG = 8.0f;
+constexpr int16_t  LINE_SEEK_PWM = 75;
+constexpr uint16_t LINE_SEEK_MS = 1800;
+constexpr uint16_t LINE_SEEK_HOLD_MS = 40;
+// Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
+// soft = on the edge or just off it, hard = after crossing the line.
+// 8 Dec: soft 35 (then the default) zig-zagged visibly. A simulation of this robot (see
+// src/core/line_follow.h) gave soft 10 + learned bias about 3-4x less turning back and forth.
+//   1 smooth (soft 10, hard 50)   2 medium (soft 20, hard 50)   3 the 4-8 Dec setting (35, 70)
+constexpr uint8_t  FOLLOW_STEER_PRESETS = 3;
+constexpr uint8_t  FOLLOW_SOFT_PWM[FOLLOW_STEER_PRESETS] = {10, 20, 35};
+constexpr uint8_t  FOLLOW_HARD_PWM[FOLLOW_STEER_PRESETS] = {50, 50, 70};
+constexpr uint8_t  FOLLOW_STEER_DEFAULT = 0;    // smooth
+// Learned bias (src/core/line_follow.h): grows this many PWM per second while the robot is more
+// off the edge than on it, so a steady drift is taken over and the zig-zag stays small.
+constexpr float    FOLLOW_BIAS_PWM_PER_S = 10.0f;
+constexpr int16_t  FOLLOW_BIAS_MAX_PWM   = 10;
+// For the longer bench run (g), favour keeping the selected eye on black. A white reading on
+// our side is stronger evidence of drift than a black reading is of being too far onto the line.
+constexpr float    FOLLOW_EDGE_BIAS_WEIGHT = 0.30f;
+// Smooth steering on long g runs only. Halve the step when the eye switches colour.
+constexpr uint16_t FOLLOW_SETTLE_MS = 700;
+constexpr int16_t  FOLLOW_SETTLED_SOFT_PWM = 5;
+// Rescue: white on our side this long (a normal wobble lasts ~100 ms) -> correction at least
+// FOLLOW_RESCUE_PWM. Without it the smooth setting lost the line in 12 of 150 simulated starts
+// (put down crooked AND drifting); with it, none.
+constexpr uint16_t FOLLOW_RESCUE_MS      = 200;
+constexpr int16_t  FOLLOW_RESCUE_PWM     = 25;
+// Second stage: still white on our side after this long -> the hard correction. The simulation
+// with the measured robot (8 Dec) still lost the line when it was put down crooked AWAY from the
+// line on the side it drifts to (2 of 320 starts up to 10 deg, 16 up to 20 deg); with this, none,
+// and just as smooth (a normal wobble never lasts 400 ms).
+constexpr uint16_t FOLLOW_RESCUE2_MS     = 400;
+// Run lengths (t key cycles them): following stops by itself after this.
+constexpr uint8_t  FOLLOW_RUN_CHOICES  = 4;
+constexpr uint16_t FOLLOW_RUN_MS[FOLLOW_RUN_CHOICES] = {3000, 5000, 10000, 20000};
+constexpr uint8_t  FOLLOW_RUN_DEFAULT  = 3;      // 20 s (Munad, 4 Dec)
+// Line-following speeds (m key cycles them; a / d still step by HW_PWM_STEP). PWM request; with the
+// speed control on, 140 = about 24 cm/s and a scan reading every 1.2 cm. The cube scan and the
+// steering were tuned at 140 (9-10 Dec); slower = more scan readings per cm of the deposit.
+constexpr uint8_t  FOLLOW_SPEED_CHOICES = 4;
+constexpr uint8_t  FOLLOW_SPEED_PWM[FOLLOW_SPEED_CHOICES] = {140, 120, 100, 80};
+// Stops that keep the robot from wandering around the arena:
+constexpr uint16_t FOLLOW_LOST_MS      = 800;    // both eyes white this long: line lost (plan: 10 cm)
+constexpr uint16_t FOLLOW_BLACK_MS     = 600;    // both eyes black this long: not a 1 cm line (plan: 1.5 cm)
+constexpr float    FOLLOW_MAX_TURN_DEG = 45.0f;  // the colony line is straight: more turn = not on it (IMU)
+constexpr uint16_t FOLLOW_REPORT_MS    = 100;    // L line period while following
+
+// ---------- Wheel speed control (hw_robot key k, src/core/wheel_speed.h) ----------
+// Each wheel is driven to the speed its request asks for, measured by its encoder, so both wheels
+// turn alike whatever the motor, the weight or the battery. Off = plain PWM, as before.
+constexpr bool     SPEED_CTL_DEFAULT   = true;   // k switches it. 8 Dec runs: smoother with it on
+constexpr uint8_t  SPEED_CTL_PERIOD_MS = 20;     // measure both wheels 50 times a second
+// Request (PWM units) -> target speed. 8 Dec, f on the floor at PWM 140: 420 and 490 pulses/s,
+// so 3.2 pulses/s per PWM on average.
+constexpr float    SPEED_PPS_PER_PWM   = 3.2f;
+constexpr float    SPEED_KP            = 0.1f;   // PWM per pulse/s of error, at once
+constexpr float    SPEED_KP_LIMIT      = 40.0f;  // largest quick correction, PWM
+constexpr float    SPEED_KI            = 1.0f;   // how fast the trim learns, per second
+constexpr float    SPEED_TRIM_LIMIT    = 0.4f;   // a wheel gets at most +-40 % power
+constexpr float    SPEED_FILTER        = 0.5f;   // smoothing of the measured speed (0..1)
+constexpr float    SPEED_SETTLE_S      = 0.15f;  // no learning while a wheel speeds up
+
+// ---------- Link supervision ----------
+constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
+constexpr uint16_t STOP_LATENCY_MAX_MS = 500;   // desk test 1: phone STOP must show up within this
+constexpr uint16_t CMD_GAP_MS          = 30;    // a letter is a command only at a line start or after
+                                                // this much silence (typing); module chatter is faster
+
+// ---------- Limits the mechanical design must meet (plan, "Envelope for the mechanical design") ----------
+// Checked automatically against robot_design.h by test/test_robot_design.
+constexpr float MAX_WIDTH_CM                = 16.0f;  // line corridor ~20 cm; both sides face deposits on some trips
+constexpr float MAX_TURN_RADIUS_CM          = 12.5f;  // = sqrt(g^2 + (gap/2)^2): 180-degree turn between two deposits
+constexpr float MIN_US_AHEAD_OF_ARM_CM      = 6.0f;   // cube echo ends before the arm passes it: no reversing
+constexpr float LINE_SENSOR_MAX_OFFSET_Y_CM = 0.5f;   // "on the centreline"
+constexpr float CUBE_SIZE_CM                = 3.0f;   // resource cube edge
+
+// ---------- Drive (TBD: measure on the robot) ----------
+constexpr float ENC_PULSES_PER_REV = 8.0f;    // encoder pulses per motor-shaft turn
+constexpr float DRIVE_GEAR_RATIO   = 46.67f;  // 185 rpm motors (check motor label)
+// Distance a wheel rolls per encoder pulse (about 0.054 cm with the 6.4 cm design wheel; Munad measured
+// 6 cm on 8 Dec: 0.050). TBD: measure (drive along a tape measure, count pulses).
+constexpr float DRIVE_CM_PER_PULSE =
+    3.14159265f * WHEEL_DIAMETER_CM / (ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO);
+constexpr float ARM_GEAR_RATIO     = 75.0f;   // 86 rpm motor (check motor label)
+// Wheel pulses for a 1 degree spin on the spot (each wheel rolls (base/2) x angle). From the TBD
+// numbers above: about 2.1. TBD: measure with hw_robot l/r and the IMU heading.
+constexpr float SPIN_PULSES_PER_DEG =
+    (WHEEL_BASE_CM / 2.0f) * (3.14159265f / 180.0f) / (3.14159265f * WHEEL_DIAMETER_CM)
+    * ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO;
+
+// Calibrated hw_robot g/G. Positive Z up or down is detected at rest.
+constexpr float LINE_RATE_FILTER = 0.45f;
+constexpr float LINE_RATE_GAIN = 0.8f; // PWM per degree/s
+constexpr int16_t LINE_RATE_LIMIT = 4;
+constexpr uint16_t LINE_GYRO_GAP_MS = 60;
+constexpr float LINE_TURN_SLOW_DEG = 135.0f;
+constexpr float LINE_TURN_MIN_DEG = 165.0f;
+constexpr float LINE_TURN_MAX_DEG = 195.0f;
+// G only. Nominal encoder window for a half-turn on a straight stripe. The
+// short sweep estimate differs from geometry and is not a full-turn measurement.
+constexpr uint16_t LINE_TURN_SETTLE_MS = 250;
+constexpr uint16_t LINE_TURN_TIMEOUT_MS = 3500;
+constexpr int32_t LINE_TURN_SLOW = static_cast<int32_t>(130 * SPIN_PULSES_PER_DEG);
+constexpr int32_t LINE_TURN_MIN = static_cast<int32_t>(150 * SPIN_PULSES_PER_DEG);
+constexpr int32_t LINE_TURN_LIMIT = static_cast<int32_t>(215 * SPIN_PULSES_PER_DEG);
+
+// ---------- Timing ----------
+constexpr uint16_t CONTROL_PERIOD_MS = 10;    // main control loop, 100 Hz
+
+// ---------- Track, team frame (cm) ----------
+constexpr float TRACK_W_CM    = 130.0f;
+constexpr float TRACK_H_CM    = 110.0f;
+constexpr float COLONY_LINE_Y = 35.0f;
+
+constexpr float DEPOSIT_X_MIN[3] = {20.0f, 55.0f, 90.0f};
+constexpr float DEPOSIT_X_MAX[3] = {40.0f, 75.0f, 110.0f};
+constexpr float DEPOSIT_Y_MIN    = 45.0f;
+constexpr float DEPOSIT_Y_MAX    = 65.0f;
+
+constexpr float ZONE_X[5]   = {20.0f, 42.5f, 65.0f, 87.5f, 110.0f};  // OBS HAB FARM IND REC
+constexpr float ZONE_Y_MIN  = 10.0f;
+constexpr float ZONE_Y_MAX  = 25.0f;
+
+constexpr float TURN_SPOT_X[2]  = {47.5f, 82.5f};
+constexpr float FENCE_MARGIN_CM = 3.0f;       // allowed x range: [R + 3, 130 - R - 3]
+
+}  // namespace cfg

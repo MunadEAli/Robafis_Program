@@ -1,0 +1,5 @@
+{
+  "left_ticks_per_second": 490,
+  "right_ticks_per_second": 420,
+  "basis": "Team floor measurements at PWM 140, recorded in Codes/Test/include/config.h"
+}

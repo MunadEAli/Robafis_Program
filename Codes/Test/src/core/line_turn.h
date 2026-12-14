@@ -1,0 +1,87 @@
+#pragma once
+#include "config.h"
+#include "line_follow.h"
+
+namespace linefollow {
+// G only. Forward-positive encoder counts. The design geometry bounds the search,
+// but the stripe determines where we cut power. Never start a second drive.
+class LineTurn {
+public:
+    enum class State : uint8_t { Idle, Brake, Spin, Verify, Aligned, Missed, Fault };
+    State state() const { return state_; }
+    bool active() const {
+        return state_ == State::Brake || state_ == State::Spin || state_ == State::Verify;
+    }
+    void cancel() { state_ = State::Idle; }
+    bool usesGyro() const { return gyro_; }
+    float angle(float heading) const { return heading - heading0_; }
+    void start(uint32_t now, bool gyro = false) {
+        gyro_ = gyro;
+        since_ = now;
+        state_ = State::Brake;
+        cleared_ = candidate_ = false;
+    }
+    Wheels update(uint32_t now, int32_t left, int32_t right, Eyes eyes,
+                  float heading = 0, bool fresh = false) {
+        // Allow samples to resume after printing the run summary, while stationary.
+        if (state_ == State::Brake && now - since_ < cfg::LINE_TURN_SETTLE_MS) return {0, 0};
+        if (active() && gyro_ && !fresh) {
+            state_ = State::Fault;
+            return {0, 0};
+        }
+        const bool target = eyes.leftBlack && !eyes.rightBlack;
+        if (state_ == State::Brake) {
+            heading0_ = heading;
+            l0_ = left;
+            r0_ = right;
+            since_ = now;
+            state_ = State::Spin;
+        }
+        const float degrees = angle(heading);
+        if (state_ == State::Verify) {
+            if (gyro_ && (degrees < cfg::LINE_TURN_MIN_DEG || degrees > cfg::LINE_TURN_MAX_DEG))
+                candidate_ = false;
+            if (!target) candidate_ = false;
+            if (now - since_ >= cfg::LINE_TURN_SETTLE_MS)
+                state_ = target && candidate_ ? State::Aligned : State::Missed;
+            return {0, 0};
+        }
+        if (state_ != State::Spin) return {0, 0};
+        const int32_t l = l0_ - left, r = right - r0_;
+        const int32_t mean = (l + r) / 2;
+        if (now - since_ >= cfg::LINE_TURN_TIMEOUT_MS || l < -8 || r < -8 ||
+            l - r > 60 || r - l > 60 || (now - since_ >= 400 && (l < 5 || r < 5))) {
+            state_ = State::Fault;
+            return {0, 0};
+        }
+        if (gyro_ && (degrees < -3.0f || (mean > 100 && degrees < 5.0f))) {
+            state_ = State::Fault;
+            return {0, 0};
+        }
+        // Keep the encoder ceiling even when gyro data looks valid.
+        if (mean >= cfg::LINE_TURN_LIMIT || (gyro_ && degrees >= cfg::LINE_TURN_MAX_DEG)) {
+            state_ = State::Missed;
+            return {0, 0};
+        }
+        const bool nearReturn = gyro_ ? degrees >= cfg::LINE_TURN_MIN_DEG : mean >= cfg::LINE_TURN_MIN;
+        if (!eyes.leftBlack && !eyes.rightBlack && !nearReturn) cleared_ = true;
+        const bool seen = cleared_ && nearReturn && target;
+        if (seen && candidate_) {
+            state_ = State::Verify;
+            since_ = now;
+            return {0, 0};
+        }
+        candidate_ = seen;
+        const bool slow = gyro_ ? degrees >= cfg::LINE_TURN_SLOW_DEG : mean >= cfg::LINE_TURN_SLOW;
+        const int16_t speed = !slow ? cfg::FOLLOW_SEARCH_PWM : cfg::TURN_SLOW_PWM;
+        return {static_cast<int16_t>(-speed), speed};
+    }
+private:
+    State state_ = State::Idle;
+    uint32_t since_ = 0;
+    int32_t l0_ = 0, r0_ = 0;
+    float heading0_ = 0;
+    bool gyro_ = false;
+    bool cleared_ = false, candidate_ = false;
+};
+}  // namespace linefollow
