@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>ColonyAFIS</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<aside>
+<div class="brand"><svg viewBox="0 0 42 42"><path fill="#71e0c6" d="M21 1 39 11 39 19 21 9 10 15 10 27 21 33 39 23 39 31 21 41 3 31 3 11Z"/><circle fill="#fff" cx="21" cy="21" r="5"/></svg>ColonyAFIS</div>
+<small>WORKSPACE</small><button id="lineNav">Line following</button><nav id="nav"></nav>
+<div class="spacer"></div><small>RESOURCES</small>
+<button data-show="checklist">Test checklist ↗</button><button data-show="guide">Commissioning ↗</button><button data-show="reports">Reports ↗</button>
+<footer>ROBAFIS <b>2026</b></footer></aside>
+<div id="workspace">
+<header><div class="switch"><button id="sim">Simulation</button><button id="real">USB</button><button id="radio">Bluetooth</button></div><div class="spacer"></div><span id="state">Opening…</span><button class="stop" id="stop" disabled>■ &nbsp; Stop</button></header>
+<main><div id="notice" role="status" hidden></div>
+<section id="wireless" hidden>
+<div class="title"><h1>Line following</h1><span id="lineContext" class="muted">MegaPi · Makeblock_LE703E97931507</span></div>
+<div class="layout">
+<article class="blecol">
+<div class="row physicalOnly"><h2>Robot link</h2><span class="spacer"></span><button id="pair" class="primary">Connect</button></div>
+<p class="physicalOnly" id="radioInfo">Close the Bluetooth terminal first. Connecting reads the firmware and settings with the wheels stationary.</p>
+<hr class="physicalOnly">
+<div class="row"><h2>Run settings</h2><span class="spacer"></span><button class="link physicalOnly" data-key="p">Refresh</button></div>
+
+<div id="customTime"><label>Seconds per leg · 0.5–20 s<div class="row"><input type="number" id="legTime" value="3" min="0.5" max="20" step="0.1" required><button id="applyTime" type="button">Apply</button></div></label></div>
+<div class="row"><span class="muted">Steering</span><span class="spacer"></span><button data-key="x" id="strength"></button></div><p id="settingsInfo">Cycle the time and steering preset to change the robot settings.</p>
+<label>At the end of the run<select id="finish"><option value="g">Stop</option><option value="G" id="turnOption" disabled>Turn 180° and stop on stripe</option><option value="round" id="roundOption" disabled>Turn 180° and follow back</option></select></label>
+<p id="turnHint"></p>
+<button id="bleRun" class="primary">Review physical run</button>
+<p class="physicalOnly">Left eye on black, right eye on white. Keep the power switch within reach. Esc requests a stop.</p>
+</article>
+<div class="stack">
+<article class="blecol">
+<div class="row"><h2>Live sensors</h2><span class="spacer"></span><button class="link physicalOnly" data-key="c">Calibrate gyro</button></div>
+<div class="readings"><div><span class="muted">Left eye</span><b id="eyeL">—</b></div><div><span class="muted">Right eye</span><b id="eyeR">—</b></div><div><span class="muted">Heading</span><b id="angle">—</b></div></div>
+<div class="row blepair physicalOnly"><button id="eyes" data-key="n">Read eyes</button><button id="gyro" data-key="i">Read gyro</button></div>
+<label class="virtualOnly">Playback<select id="playback"><option value="realtime">Realtime</option><option value="fast">Fast</option></select></label><p class="physicalOnly" id="bias">Keep still for two seconds during calibration.</p>
+</article>
+<article class="blecol">
+<div class="row"><h2>Steering</h2><span class="spacer"></span><span class="tag" id="trackState">No samples</span></div>
+<svg id="trend" viewBox="0 0 460 104" aria-label="Right minus left wheel command over time"></svg>
+<div class="row muted"><span id="balance">Right − left PWM</span><span class="spacer"></span><span id="edge">Edge —</span></div>
+<p id="outbound" hidden></p><p id="bleResult">A log is saved in the session folder for each connection.</p>
+</article>
+</div></div>
+</section>
+<section id="run">
+<div class="title"><h1>Test bench</h1><span id="context"></span></div>
+<div class="layout">
+<article id="setup"></article>
+<div class="stack">
+<article class="chart"><div class="row"><h2 id="chartTitle">Wheel encoders</h2><span class="spacer"></span><button class="link" id="example">View example</button><span class="tag" id="source">Waiting</span></div>
+<div class="readings" id="metrics"></div>
+<svg id="chart" viewBox="0 0 500 166" aria-label="Wheel ticks over time"></svg>
+<div class="row key"><i></i>Left <i></i>Right <span class="spacer"></span><span id="elapsed"></span></div>
+<input aria-label="Review samples" id="cursor" type="range" min="0" value="0" hidden>
+</article>
+<article><div class="row"><h2>Module readings</h2><span class="spacer"></span><button class="link" id="manage">Configure →</button></div><div id="readings"></div></article>
+</div></div>
+</section>
+<section id="modules" hidden></section><section id="tune" hidden></section><section id="records" hidden></section>
+<article class="events"><div class="row"><h2>Session log</h2><span class="spacer"></span><button class="link" data-show="logs">Open folder ↗</button></div><pre id="log">Ready. No hardware connection.</pre></article>
+</main></div>
+<dialog id="dialog"><h2 id="question"></h2><p id="detail"></p><input id="answer" autocomplete="off"><div class="row"><button id="cancel">Cancel</button><button class="primary" id="proceed">Continue</button></div></dialog>
+<script src="app.js"></script><script src="bluetooth.js"></script></body></html>

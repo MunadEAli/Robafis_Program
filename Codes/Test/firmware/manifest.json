@@ -1,0 +1,72 @@
+{
+  "compiler": "Arduino CLI",
+  "images": {
+    "hw_robot": {
+      "sha256": "26af75d6fd40e57c16415a689ae39a9a7925560d99c9a118e7d0382e09ab9d09",
+      "sources": {
+        "include/config.h": "80174da45ff14014576887f1e3a755b1ddb40d31c39fc2b200ca1fbee263cf1c",
+        "include/robot_design.h": "55d971ef8ff6e20504f8b4e8f4665ed31ef7c610ac17d57b0be3b8e6645a4fb1",
+        "platformio.ini": "daaeb4c4b6f2bf4b3cb053dd7981a42991f1836558651d01fb76c7a7b13ddfa2",
+        "src/core/align.h": "a8ba56c91eeb305f18db2215c7eb2c4a2af05a16f7b4cb7ad6a04b06a04f44f0",
+        "src/core/color_id.h": "b28cbf49815a950e78a924fef42d76f841bf20a1c230b05454742813aae56785",
+        "src/core/duration_frame.h": "60a6c64904414f446d3dbdc59c1d41868b8538ea2f2fedf4ff390c1a4485174b",
+        "src/core/geometry.h": "b07c2d416b81b9024b029defa8c8e0af1d98271421817f21379c98978663e63f",
+        "src/core/line_follow.h": "a4ca6eda05fd611fabc5a3dc9339caecfeee0d29c4494e5961b08a527e260856",
+        "src/core/line_gyro.h": "7d0d8e8e50cc104cdfe761f8d9c6abe9c45ce9b1f26f6de371ccf686afaed3b3",
+        "src/core/line_turn.h": "0b94903b75dd25bc1ca399d8645b368c3d52dd76a7e94a017281c50dd53a7aa2",
+        "src/core/mission.h": "17a750ddeabbf79d373a40cefa792a594edf602cbd6ef670133a74933a96a506",
+        "src/core/pick.h": "63cb0201d5ea89eb2b0a25bbe86c481172ab2f4b2746a9e6381e0dab7ec38b41",
+        "src/core/protocol.h": "0836d756c9fa0a125fcb34e7cfcf3f2c6b49796722ffa6d8d5abfc326585bf49",
+        "src/core/scan.h": "c3bbc7658e5a0e13536d4c78ddf971a04e53a29b877e803f74a75a4e3a15430e",
+        "src/core/wheel_speed.h": "d4b3f708b1f7dc109ff4aaa382cf0af93ae9e1d78e9a1677180e805a872e5e45",
+        "src/hwtest/common/desk_io.cpp": "19f5d41660aae7adad4e121f993396f917aa530182e8de7cb7a502da0da586af",
+        "src/hwtest/common/desk_io.h": "187aec5152d5972dac088819968c6725f5f4c699f297f3b921ccbd002a5236f3",
+        "src/hwtest/motion/robot.cpp": "c3a06cae97da48b295837682237d553b1f59ca631344fadb4e92856a27e6b324"
+      }
+    },
+    "usb_delivery": {
+      "sha256": "a73a631decb810996d27ba72b1c9d1eacbd5d740c126df18ba3cbbeff756a0f1",
+      "sources": {
+        "include/config.h": "80174da45ff14014576887f1e3a755b1ddb40d31c39fc2b200ca1fbee263cf1c",
+        "include/robot_design.h": "55d971ef8ff6e20504f8b4e8f4665ed31ef7c610ac17d57b0be3b8e6645a4fb1",
+        "platformio.ini": "daaeb4c4b6f2bf4b3cb053dd7981a42991f1836558651d01fb76c7a7b13ddfa2",
+        "src/core/align.h": "a8ba56c91eeb305f18db2215c7eb2c4a2af05a16f7b4cb7ad6a04b06a04f44f0",
+        "src/core/color_id.h": "b28cbf49815a950e78a924fef42d76f841bf20a1c230b05454742813aae56785",
+        "src/core/duration_frame.h": "60a6c64904414f446d3dbdc59c1d41868b8538ea2f2fedf4ff390c1a4485174b",
+        "src/core/geometry.h": "b07c2d416b81b9024b029defa8c8e0af1d98271421817f21379c98978663e63f",
+        "src/core/line_follow.h": "a4ca6eda05fd611fabc5a3dc9339caecfeee0d29c4494e5961b08a527e260856",
+        "src/core/line_gyro.h": "7d0d8e8e50cc104cdfe761f8d9c6abe9c45ce9b1f26f6de371ccf686afaed3b3",
+        "src/core/line_turn.h": "0b94903b75dd25bc1ca399d8645b368c3d52dd76a7e94a017281c50dd53a7aa2",
+        "src/core/mission.h": "17a750ddeabbf79d373a40cefa792a594edf602cbd6ef670133a74933a96a506",
+        "src/core/pick.h": "63cb0201d5ea89eb2b0a25bbe86c481172ab2f4b2746a9e6381e0dab7ec38b41",
+        "src/core/protocol.h": "0836d756c9fa0a125fcb34e7cfcf3f2c6b49796722ffa6d8d5abfc326585bf49",
+        "src/core/scan.h": "c3bbc7658e5a0e13536d4c78ddf971a04e53a29b877e803f74a75a4e3a15430e",
+        "src/core/wheel_speed.h": "d4b3f708b1f7dc109ff4aaa382cf0af93ae9e1d78e9a1677180e805a872e5e45",
+        "src/delivery/usb_delivery.cpp": "ac1890546cb115ff3d08fe1c73028f5e16dc3c37e9446de0ccb7c00eead2a012"
+      }
+    },
+    "hw_team": {
+      "sha256": "21732882d4a2b1de1a1c1ca9e38b7a5a7bb1d49b29695c98a4d6ff33e573c5d0",
+      "sources": {
+        "include/config.h": "80174da45ff14014576887f1e3a755b1ddb40d31c39fc2b200ca1fbee263cf1c",
+        "include/robot_design.h": "55d971ef8ff6e20504f8b4e8f4665ed31ef7c610ac17d57b0be3b8e6645a4fb1",
+        "platformio.ini": "daaeb4c4b6f2bf4b3cb053dd7981a42991f1836558651d01fb76c7a7b13ddfa2",
+        "src/core/align.h": "a8ba56c91eeb305f18db2215c7eb2c4a2af05a16f7b4cb7ad6a04b06a04f44f0",
+        "src/core/color_id.h": "b28cbf49815a950e78a924fef42d76f841bf20a1c230b05454742813aae56785",
+        "src/core/duration_frame.h": "60a6c64904414f446d3dbdc59c1d41868b8538ea2f2fedf4ff390c1a4485174b",
+        "src/core/geometry.h": "b07c2d416b81b9024b029defa8c8e0af1d98271421817f21379c98978663e63f",
+        "src/core/line_follow.h": "a4ca6eda05fd611fabc5a3dc9339caecfeee0d29c4494e5961b08a527e260856",
+        "src/core/line_gyro.h": "7d0d8e8e50cc104cdfe761f8d9c6abe9c45ce9b1f26f6de371ccf686afaed3b3",
+        "src/core/line_turn.h": "0b94903b75dd25bc1ca399d8645b368c3d52dd76a7e94a017281c50dd53a7aa2",
+        "src/core/mission.h": "17a750ddeabbf79d373a40cefa792a594edf602cbd6ef670133a74933a96a506",
+        "src/core/pick.h": "63cb0201d5ea89eb2b0a25bbe86c481172ab2f4b2746a9e6381e0dab7ec38b41",
+        "src/core/protocol.h": "0836d756c9fa0a125fcb34e7cfcf3f2c6b49796722ffa6d8d5abfc326585bf49",
+        "src/core/scan.h": "c3bbc7658e5a0e13536d4c78ddf971a04e53a29b877e803f74a75a4e3a15430e",
+        "src/core/wheel_speed.h": "d4b3f708b1f7dc109ff4aaa382cf0af93ae9e1d78e9a1677180e805a872e5e45",
+        "src/hwtest/common/desk_io.cpp": "19f5d41660aae7adad4e121f993396f917aa530182e8de7cb7a502da0da586af",
+        "src/hwtest/common/desk_io.h": "187aec5152d5972dac088819968c6725f5f4c699f297f3b921ccbd002a5236f3",
+        "src/hwtest/motion/team_robot.cpp": "3e620be7d98dc3e38d452af20e047c7b6c1dc4170c8bdcd73963281ecd575cef"
+      }
+    }
+  }
+}

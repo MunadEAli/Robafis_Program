@@ -6,3 +6,14 @@
 platformio-device-monitor-*.log
 logs/
 __pycache__/
+
+# Local robot console builds, Webots preferences and trial output
+.DS_Store
+*.app/
+*.wbproj
+/Deliverables/ColonyAFIS_Control/controllers/*/runtime.ini
+/Deliverables/ColonyAFIS_Control/reports/*
+!/Deliverables/ColonyAFIS_Control/reports/drives/
+/Deliverables/ColonyAFIS_Control/reports/drives/*
+!/Deliverables/ColonyAFIS_Control/reports/drives/closed.json
+/Deliverables/ColonyAFIS_Control/verification/trials.json
