@@ -59,6 +59,7 @@ struct Params {
     float   weakSpreadCm  = 3.0f;    // ...all within this many cm of each other (0 hits = off)
     uint8_t endMisses     = 3;       // readings in a row that don't count: it ends
     float   coreBandCm    = 3.0f;    // core width: readings up to this much beyond the distance
+    float   centerBandCm  = 2.0f;    // object centre: tighter band so grazing edges don't shift it
     float   noiseMaxCm    = 4.0f;    // width seen below this: NOISE
     float   cubeMaxCm     = 11.0f;   // core width up to this at cubeRefCm: CUBE
     float   cubeRefCm     = 12.0f;   // distance where cubeMaxCm applies
@@ -79,11 +80,13 @@ struct Object {
     float   coreFirst;   // x of the first reading within coreBandCm of dist
     float   coreLast;    // x of the last one
     float   core;        // core width = coreLast - coreFirst
+    float   centerX;     // midpoint of readings within centerBandCm of dist
+    float   centerHeading; // IMU/encoder heading logged at centerX (deg)
     float   dist;        // cm from the sensor (second-closest reading)
     uint8_t readings;    // readings that counted
     bool    faint;       // started as a FAINT object (few, scattered echoes)
     Kind    kind;
-    float centre() const { return 0.5f * (coreFirst + coreLast); }   // where the object really is
+    float centre() const { return centerX; }                         // where the object really is
 };
 
 class Scanner {
@@ -108,9 +111,9 @@ public:
         nRecent_ = 0;
     }
 
-    // One reading at x (cm travelled) of cm (0 = no echo). Returns true when an object has just
-    // ended: object() then describes it, with its kind.
-    bool update(float x, float cm) {
+    // One reading at x (cm travelled) of cm (0 = no echo), with optional heading (deg) at that instant.
+    // Returns true when an object has just ended: object() then describes it, with its kind.
+    bool update(float x, float cm, float heading = 0.0f) {
         const bool hit = cm >= p_.minCm && cm <= p_.maxCm;
         if (!open_) {
             ++tick_;
@@ -119,17 +122,17 @@ public:
                 return false;
             }
             if (run_ == 0) begin(x);
-            add(x, cm);
+            add(x, cm, heading);
             gaps_ = 0;
             if (++run_ >= p_.startReadings) {
                 open(false);
                 return false;
             }
-            if (faintStart(x, cm)) open(true);
+            if (faintStart(x, cm, heading)) open(true);
             return false;
         }
         if (hit) {
-            add(x, cm);
+            add(x, cm, heading);
             misses_ = 0;
             return false;
         }
@@ -161,7 +164,7 @@ private:
         nKept_ = 0;
     }
 
-    void add(float x, float cm) {
+    void add(float x, float cm, float heading) {
         obj_.xLast = x;
         if (obj_.readings < 255) ++obj_.readings;
         if (cm < near1_) {
@@ -171,8 +174,9 @@ private:
             near2_ = cm;
         }
         if (nKept_ < MAX_KEPT) {
-            keptX_[nKept_]  = x;
-            keptCm_[nKept_] = cm;
+            keptX_[nKept_]       = x;
+            keptCm_[nKept_]      = cm;
+            keptHeading_[nKept_] = heading;
             ++nKept_;
         }
     }
@@ -186,20 +190,22 @@ private:
 
     // Remembers this reading among the recent ones; true if the last weakHits of them make a FAINT
     // object. Then the object is rebuilt from those readings.
-    bool faintStart(float x, float cm) {
+    bool faintStart(float x, float cm, float heading) {
         const uint8_t need = p_.weakHits < MAX_WEAK ? p_.weakHits : MAX_WEAK;
         if (need < 2) return false;
         if (nRecent_ == MAX_WEAK) {               // full: forget the oldest
             for (uint8_t i = 1; i < MAX_WEAK; ++i) {
-                recentTick_[i - 1] = recentTick_[i];
-                recentX_[i - 1]    = recentX_[i];
-                recentCm_[i - 1]   = recentCm_[i];
+                recentTick_[i - 1]    = recentTick_[i];
+                recentX_[i - 1]       = recentX_[i];
+                recentCm_[i - 1]      = recentCm_[i];
+                recentHeading_[i - 1] = recentHeading_[i];
             }
             --nRecent_;
         }
-        recentTick_[nRecent_] = tick_;
-        recentX_[nRecent_]    = x;
-        recentCm_[nRecent_]   = cm;
+        recentTick_[nRecent_]    = tick_;
+        recentX_[nRecent_]       = x;
+        recentCm_[nRecent_]      = cm;
+        recentHeading_[nRecent_] = heading;
         ++nRecent_;
         if (nRecent_ < need) return false;
         const uint8_t first = nRecent_ - need;
@@ -211,7 +217,7 @@ private:
         }
         if (hi - lo > p_.weakSpreadCm) return false;
         begin(recentX_[first]);
-        for (uint8_t i = first; i < nRecent_; ++i) add(recentX_[i], recentCm_[i]);
+        for (uint8_t i = first; i < nRecent_; ++i) add(recentX_[i], recentCm_[i], recentHeading_[i]);
         return true;
     }
 
@@ -235,6 +241,35 @@ private:
             obj_.coreLast  = keptX_[b];
         }
         obj_.core = obj_.coreLast - obj_.coreFirst;
+        // Centre: midpoint of readings within the tighter centerBandCm of dist.
+        const float cLim = obj_.dist + p_.centerBandCm;
+        int16_t ca = -1, cb = -1;
+        for (uint8_t i = 0; i < nKept_; ++i) {
+            if (keptCm_[i] <= cLim) {
+                if (ca < 0) ca = i;
+                cb = i;
+            }
+        }
+        obj_.centerX = (ca >= 0) ? 0.5f * (keptX_[ca] + keptX_[cb])
+                                 : 0.5f * (obj_.coreFirst + obj_.coreLast);
+        // Heading at centerX: linearly interpolated from the kept readings bracketing centerX.
+        if (nKept_ == 0) {
+            obj_.centerHeading = 0.0f;
+        } else if (nKept_ == 1 || obj_.centerX <= keptX_[0]) {
+            obj_.centerHeading = keptHeading_[0];
+        } else if (obj_.centerX >= keptX_[nKept_ - 1]) {
+            obj_.centerHeading = keptHeading_[nKept_ - 1];
+        } else {
+            obj_.centerHeading = keptHeading_[0];
+            for (uint8_t i = 1; i < nKept_; ++i) {
+                if (keptX_[i] >= obj_.centerX) {
+                    const float dx = keptX_[i] - keptX_[i - 1];
+                    const float t  = dx > 1e-6f ? (obj_.centerX - keptX_[i - 1]) / dx : 0.0f;
+                    obj_.centerHeading = keptHeading_[i - 1] + t * (keptHeading_[i] - keptHeading_[i - 1]);
+                    break;
+                }
+            }
+        }
         if (obj_.width < p_.noiseMaxCm)                 obj_.kind = Kind::Noise;
         else if (obj_.width >= p_.robotMinCm)           obj_.kind = Kind::Robot;
         else if (obj_.dist > p_.cubeMaxDistCm)          obj_.kind = Kind::Far;
@@ -254,13 +289,15 @@ private:
     float    near1_   = 1e9f;   // closest reading
     float    near2_   = 1e9f;   // second closest
     uint8_t  nKept_   = 0;      // readings of this object kept for the core width
-    float    keptX_[MAX_KEPT]  = {};
-    float    keptCm_[MAX_KEPT] = {};
+    float    keptX_[MAX_KEPT]       = {};
+    float    keptCm_[MAX_KEPT]      = {};
+    float    keptHeading_[MAX_KEPT] = {};
     uint16_t tick_    = 0;      // readings while no object is open (for the faint start window)
     uint8_t  nRecent_ = 0;      // recent readings that counted, for the faint start
-    uint16_t recentTick_[MAX_WEAK] = {};
-    float    recentX_[MAX_WEAK]    = {};
-    float    recentCm_[MAX_WEAK]   = {};
+    uint16_t recentTick_[MAX_WEAK]    = {};
+    float    recentX_[MAX_WEAK]       = {};
+    float    recentCm_[MAX_WEAK]      = {};
+    float    recentHeading_[MAX_WEAK] = {};
 };
 
 }  // namespace scan

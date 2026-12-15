@@ -341,6 +341,33 @@ void test_reset_forgets_an_object_in_view() {
     TEST_ASSERT_EQUAL_INT(0, f.misses(5));
 }
 
+// A grazing edge reading > centerBandCm (2 cm) beyond dist does not pull centre() off the cube.
+void test_centre_ignores_asymmetric_grazing_edge() {
+    Feed f;
+    // Closest face is at indices 2..4 (14.0 cm); index 0 is a +2.5 cm grazing echo on the leading side only.
+    const float cube[] = {16.5f, 15.2f, 14.0f, 13.9f, 14.1f, 15.1f, 0, 0, 0};
+    TEST_ASSERT_EQUAL_INT(1, f.run(cube, 9));
+    TEST_ASSERT_TRUE(f.last.kind == Kind::Cube);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 14.0f, f.last.dist);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 5 * STEP, f.last.core);          // 16.5 is within coreBandCm (3 cm)
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.0f * STEP, f.last.centre());   // 16.5 excluded from 2 cm centre band: (1+5)/2 = 3.0
+}
+
+// Heading logged at the moment the ultrasonic passed the cube's centre.
+void test_center_heading_interpolated_at_cube_center() {
+    Scanner s;
+    const float cm[]  = {15.0f, 14.0f, 14.0f, 14.0f, 15.0f, 0, 0, 0};
+    const float hdg[] = { 1.0f,  2.0f,  3.5f,  4.0f,  5.0f, 6.0f, 7.0f, 8.0f};
+    bool ended = false;
+    for (int i = 0; i < 8; ++i) {
+        if (s.update(i * STEP, cm[i], hdg[i])) ended = true;
+    }
+    TEST_ASSERT_TRUE(ended);
+    TEST_ASSERT_TRUE(s.object().kind == Kind::Cube);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.0f * STEP, s.object().centre());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.5f, s.object().centerHeading);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_cube_at_10cm_is_a_cube);
@@ -372,5 +399,7 @@ int main() {
     RUN_TEST(test_distance_skips_one_short_outlier);
     RUN_TEST(test_flush_reports_the_object_in_view);
     RUN_TEST(test_reset_forgets_an_object_in_view);
+    RUN_TEST(test_centre_ignores_asymmetric_grazing_edge);
+    RUN_TEST(test_center_heading_interpolated_at_cube_center);
     return UNITY_END();
 }

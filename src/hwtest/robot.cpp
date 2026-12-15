@@ -97,6 +97,8 @@
 #include "core/align.h"
 #include "core/color_id.h"
 #include "core/line_follow.h"
+#include "core/line_gyro.h"
+#include "core/line_turn.h"
 #include "core/pick.h"
 #include "core/scan.h"
 #include "core/wheel_speed.h"
@@ -149,8 +151,11 @@ linefollow::Eyes readEyes() {
     return cfg::LINE_S1_IS_LEFT ? linefollow::Eyes{s1Black, s2Black} : linefollow::Eyes{s2Black, s1Black};
 }
 
-// ---------- Line following (g) ----------
+// ---------- Line following (g / G) ----------
 linefollow::Follower follower;
+linefollow::LineTurn lineTurn;
+bool     turnRequested     = false;
+uint32_t lastEdgeMs        = 0;
 uint8_t  steerIdx          = cfg::FOLLOW_STEER_DEFAULT;
 uint8_t  runIdx            = cfg::FOLLOW_RUN_DEFAULT;
 uint32_t lastFollowMs      = 0;
@@ -175,8 +180,20 @@ uint32_t lastImuPrintMs = 0;
 int16_t  imuRaw[7];
 float    gyroBiasZ   = 0.0f;   // deg/s
 float    headingDeg  = 0.0f;
+float    yawRateDegS = 0.0f;   // latest bias-corrected Z gyro rate (+ = turning left)
 uint16_t biasLeft    = 0;      // > 0 while calibrating
 float    biasSum     = 0.0f;
+linefollow::YawDamper damper;
+bool     calibrated  = false;
+bool     gyroRun     = false;
+float    zSign       = 1.0f;   // +1 chip-up, -1 upside-down: keeps +rate = turning left
+float    minRate     = 0.0f;
+float    maxRate     = 0.0f;
+bool     level       = false;
+
+bool gyroFresh(uint32_t now) {
+    return imuOk && calibrated && now - lastImuMs <= cfg::LINE_GYRO_GAP_MS;
+}
 
 // I2C: the IMU and the colour sensor share the bus (ports 6, 7 and 8), each at its own address.
 bool i2cWrite(uint8_t addr, uint8_t reg, uint8_t v) {
@@ -209,6 +226,7 @@ bool imuInit() {
     out.print(F("# IMU: WHO_AM_I 0x"));
     out.print(who, HEX);
     out.println(who == 0x68 ? F(" (MPU-6050, as expected)") : F(" (unexpected!)"));
+    if (who != 0x68) return false;
     return mpuWrite(MPU_PWR_MGMT_1, 0x01)            // awake, clock from the X gyro
         && mpuWrite(MPU_CONFIG, cfg::IMU_DLPF_CFG)   // low-pass 44 Hz
         && mpuWrite(MPU_GYRO_CONFIG, 0x08)           // +-500 deg/s
@@ -420,6 +438,8 @@ bool pickOn  = cfg::PICK_DEFAULT;   // P: pick after each cube line-up
 bool holding = false;               // the jaws hold a cube: line following goes past other cubes
 
 void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a key or a cube
+    turnRequested = false;
+    lineTurn.cancel();
     follower.stop(now);
     stopSpeedCtl();
     for (uint8_t i = 0; i < N; ++i) pwm[i] = 0;
@@ -432,6 +452,8 @@ void stopFollow(uint32_t now, const __FlashStringHelper* why = nullptr) {   // a
 // drive = true: p1 / p2 are the left / right wheel in robot terms (+ = forward), through the wheel
 // signs and, if on, the speed control. p3 = arm (slot 3).
 void start(int16_t p1, int16_t p2, int16_t p3, uint16_t limitMs, uint32_t now, bool drive = false) {
+    turnRequested = false;
+    lineTurn.cancel();
     if (follower.active()) stopFollow(now);
     endStep(now, F("a motor key"));
     cancelPick(F("a motor key"));
@@ -572,6 +594,7 @@ scan::Params scanParams() {
     p.weakWindow    = cfg::SCAN_WEAK_WINDOW;
     p.weakSpreadCm  = cfg::SCAN_WEAK_SPREAD_CM;
     p.coreBandCm    = cfg::SCAN_CORE_BAND_CM;
+    p.centerBandCm  = cfg::SCAN_CENTER_BAND_CM;
     p.endMisses     = cfg::SCAN_END_MISSES;
     p.noiseMaxCm    = cfg::SCAN_NOISE_MAX_CM;
     p.cubeMaxCm     = cfg::SCAN_CUBE_MAX_CM;
@@ -651,8 +674,9 @@ void endScan() {
 bool updateScan(uint32_t now) {
     if (!scanning || now - lastScanMs < cfg::SCAN_PERIOD_MS) return false;
     lastScanMs = now;
-    const float x  = travelledCm() - scanX0;
-    const float cm = usCm();
+    const float x   = travelledCm() - scanX0;
+    const float cm  = usCm();
+    const float hdg = (gyroRun && gyroFresh(now)) ? headingDeg : headingEncDeg();
     out.print(F("U,"));
     out.print(now);
     out.print(',');
@@ -660,9 +684,9 @@ bool updateScan(uint32_t now) {
     out.print(',');
     out.print(x, 1);
     out.print(',');
-    out.println(headingEncDeg(), 1);
+    out.println(hdg, 1);
     const bool wasSeeing = scanner.seeing();
-    if (!scanner.update(x, cm)) {
+    if (!scanner.update(x, cm, hdg)) {
         if (!wasSeeing && scanner.seeing()) {
             out.print(scanner.object().faint ? F("# faint echoes at ") : F("# something at "));
             out.print(scanner.closest(), 1);
@@ -714,42 +738,20 @@ uint32_t     stepStartMs     = 0;
 uint32_t     lastStepMs      = 0;
 uint32_t     lastStepPrintMs = 0;
 align::State lastStepState   = align::State::Idle;
+int8_t       turnLastDir     = 0;      // last non-zero spin direction during Step::Turn (+1 left, -1 right)
+int8_t       turnBrakeDir    = 0;      // active gyro-brake direction during Step::Turn (0 = not braking)
+uint32_t     turnBrakeEndMs  = 0;
 uint16_t     cubeStops       = 0;      // numbered, so a ruler result can be given for each one
 float        cubeX           = 0.0f;   // the cube's middle (scan x, cm)
 float        cubeDist        = 0.0f;   // its distance from the ultrasonic (about the arm's reach)
 bool         lineUpOk        = false;  // the last line-up / check ended DONE: the jaws are at the cube
 
-// The line's direction: the mean of the last LINE_DIR_SAMPLES headings while following.
-float    yawBuf[cfg::LINE_DIR_SAMPLES];
-uint8_t  yawCount    = 0;
-uint8_t  yawNext     = 0;
-uint32_t lineFoundMs = 0;
-uint32_t lastYawMs   = 0;
-float    lineDir     = 0.0f;    // frozen when a cube stops the robot
-bool     lineDirOk   = false;
+// Target heading for post-cube orientation: the IMU (or encoder) heading logged at the cube's centre.
+float lineDir     = 0.0f;    // frozen when a cube stops the robot
+bool  lineDirOk   = false;
+bool  lineDirGyro = false;   // true = lineDir uses calibrated IMU gyro, false = wheel encoders
 
-void resetLineDir(uint32_t now) {
-    yawCount    = 0;
-    yawNext     = 0;
-    lineFoundMs = now;
-    lastYawMs   = now;
-}
-
-void sampleLineDir(uint32_t now) {   // while following
-    if (now - lastYawMs < cfg::LINE_DIR_PERIOD_MS) return;
-    lastYawMs = now;
-    if (now - lineFoundMs < cfg::LINE_DIR_SKIP_MS) return;   // still turning onto the line
-    yawBuf[yawNext] = headingEncDeg();
-    yawNext = (yawNext + 1) % cfg::LINE_DIR_SAMPLES;
-    if (yawCount < cfg::LINE_DIR_SAMPLES) ++yawCount;
-}
-
-void freezeLineDir() {
-    float sum = 0.0f;
-    for (uint8_t i = 0; i < yawCount; ++i) sum += yawBuf[i];   // filled from 0 up, or all of it
-    lineDir   = yawCount > 0 ? sum / yawCount : 0.0f;
-    lineDirOk = yawCount >= cfg::LINE_DIR_MIN_SAMPLES;
-}
+float straightenHeading() { return lineDirGyro ? headingDeg : headingEncDeg(); }
 
 align::Params lineUpParams() {
     align::Params p;
@@ -796,7 +798,7 @@ const __FlashStringHelper* alignStateName(align::State s) {
 
 float alignX() { return travelledCm() - scanX0; }   // same x as the scan's U lines
 
-float stepPos() { return step == Step::Turn ? headingEncDeg() : alignX(); }
+float stepPos() { return step == Step::Turn ? straightenHeading() : alignX(); }
 
 // + = forward (line-up, check) or + = turn left on the spot (straighten). Plain PWM, wheel signs.
 void stepDrive(int16_t req) {
@@ -832,6 +834,8 @@ void beginStep(uint32_t now, Step s, float target) {
     lastStepMs      = now;
     lastStepPrintMs = now;
     lastStepState   = mover.state();
+    turnLastDir     = 0;
+    turnBrakeDir    = 0;
 }
 
 void finishCube(uint32_t now) {
@@ -840,7 +844,7 @@ void finishCube(uint32_t now) {
     out.print(F(" finished"));
     if (lineDirOk) {
         out.print(F(", the robot "));
-        out.print(headingEncDeg() - lineDir, 1);
+        out.print(straightenHeading() - lineDir, 1);
         out.print(F(" deg off the line (+ = left)"));
     }
     out.print(F(". Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me \"#"));
@@ -863,9 +867,16 @@ void startTurn(uint32_t now) {
         finishCube(now);
         return;
     }
-    const float off   = headingEncDeg() - lineDir;              // + = pointing left of the line
+    if (lineDirGyro && !gyroFresh(now)) {
+        out.println(F("# straighten: skipped, IMU gyro not fresh"));
+        finishCube(now);
+        return;
+    }
+    const float off   = straightenHeading() - lineDir;             // + = pointing left of the line
     const float ahead = -cubeDist * off * (3.14159265f / 180.0f);  // jaws' shift at the cube, + = ahead
-    out.print(F("# straighten: the robot points "));
+    out.print(F("# straighten ("));
+    out.print(lineDirGyro ? F("IMU") : F("encoders"));
+    out.print(F("): the robot points "));
     out.print(off < 0.0f ? -off : off, 1);
     out.print(off < 0.0f ? F(" deg RIGHT") : F(" deg LEFT"));
     out.print(F(" of the line: at the cube ("));
@@ -890,6 +901,8 @@ void endStep(uint32_t now, const __FlashStringHelper* why) {
     if (step == Step::None) return;
     const Step  s   = step;
     const float pos = stepPos();
+    turnLastDir  = 0;
+    turnBrakeDir = 0;
     stepDrive(0);
     printStepLine(now, pos, 0);
     step = Step::None;
@@ -944,24 +957,32 @@ void endStep(uint32_t now, const __FlashStringHelper* why) {
     else finishCube(now);
 }
 
-// A CUBE has stopped line following: start the line-up (then straighten and check).
+// A CUBE has stopped line following: start the line-up (then turn back to the IMU heading logged
+// at the cube's centre, and check).
 void startAfterCube(uint32_t now, const scan::Object& o) {
     ++cubeStops;
-    cubeX    = o.centre();
-    cubeDist = o.dist;
-    freezeLineDir();
+    cubeX       = o.centre();
+    cubeDist    = o.dist;
+    lineDir     = o.centerHeading;
+    lineDirGyro = gyroRun && gyroFresh(now);
+    lineDirOk   = true;
+    const long walkedPulses = static_cast<long>((alignX() - cubeX) / cfg::DRIVE_CM_PER_PULSE + 0.5f);
     beginStep(now, Step::LineUp, cubeX + cfg::GRIP_BEHIND_US_CM);
     out.print(F("# cube stop #"));
     out.print(cubeStops);
     out.print(F(": cube middle at x = "));
     out.print(cubeX, 1);
-    out.print(F(" cm, jaws "));
+    out.print(F(" cm (walked "));
+    out.print(walkedPulses);
+    out.print(F(" pulses past it, heading "));
+    out.print(lineDir, 1);
+    out.print(lineDirGyro ? F(" deg IMU), jaws ") : F(" deg enc), jaws "));
     out.print(cfg::GRIP_BEHIND_US_CM, 1);
     out.print(F(" cm behind the ultrasonic -> line-up: drive to x = "));
     out.print(mover.target(), 1);
     out.print(F(" cm (now "));
     out.print(stepPos(), 1);
-    out.println(straightenOn ? F(" cm, still rolling), then straighten. s or space stops")
+    out.println(straightenOn ? F(" cm, still rolling), then orient to cube heading. s or space stops")
                              : F(" cm, still rolling). s or space stops"));
     out.println(F("# A,t,state,x cm,target cm,to go cm (+ = forward),PWM request (+ = forward)"));
     printStepLine(now, stepPos(), 0);
@@ -971,8 +992,34 @@ void startAfterCube(uint32_t now, const scan::Object& o) {
 void updateStep(uint32_t now) {
     if (step == Step::None || now - lastStepMs < cfg::ALIGN_PERIOD_MS) return;
     lastStepMs = now;
-    const float   pos = stepPos();
+    const float pos = stepPos();
+    if (step == Step::Turn && turnBrakeDir != 0) {
+        const bool stillSpinning = lineDirGyro && gyroFresh(now)
+                                && (turnBrakeDir * yawRateDegS > cfg::TURN_BRAKE_STOP_DPS);
+        if (stillSpinning && static_cast<int32_t>(now - turnBrakeEndMs) < 0) {
+            stepDrive(static_cast<int16_t>(-turnBrakeDir * cfg::TURN_BRAKE_PWM));
+            return;
+        }
+        turnBrakeDir = 0;
+        stepDrive(0);
+    }
     const int16_t req = mover.update(pos, now);
+    if (step == Step::Turn) {
+        if (mover.state() == align::State::Move && req != 0) {
+            turnLastDir = req > 0 ? 1 : -1;
+        } else if (lastStepState == align::State::Move && mover.state() == align::State::Settle
+                   && lineDirGyro && gyroFresh(now) && turnLastDir != 0
+                   && (turnLastDir * yawRateDegS > cfg::TURN_BRAKE_STOP_DPS)) {
+            turnBrakeDir   = turnLastDir;
+            turnBrakeEndMs = now + cfg::TURN_BRAKE_MAX_MS;
+            const int16_t brakeReq = static_cast<int16_t>(-turnBrakeDir * cfg::TURN_BRAKE_PWM);
+            stepDrive(brakeReq);
+            lastStepState   = mover.state();
+            lastStepPrintMs = now;
+            printStepLine(now, pos, brakeReq);
+            return;
+        }
+    }
     stepDrive(req);
     if (!mover.active()) {
         endStep(now, nullptr);
@@ -988,31 +1035,42 @@ void updateStep(uint32_t now) {
 // ---------- Line following: start and run ----------
 linefollow::Params followParams() {
     linefollow::Params p;
-    p.wantEdge    = cfg::FOLLOW_EYE_ON_LINE == 'R' ? linefollow::Edge::LineUnderRightEye
-                  : cfg::FOLLOW_EYE_ON_LINE == 'L' ? linefollow::Edge::LineUnderLeftEye
-                                                   : linefollow::Edge::None;
-    p.eyesWide    = cfg::LINE_EYES_WIDER_THAN_LINE;
-    p.searchPwm   = cfg::FOLLOW_SEARCH_PWM;
-    const bool useImu = cfg::FOLLOW_USE_IMU && imuOk;
-    p.sweepDeg    = useImu ? cfg::FOLLOW_SWEEP_DEG : 0.0f;   // IMU: sweep by heading
-    p.sweepPulses = cfg::FOLLOW_SWEEP_PULSES;                // no IMU: sweep by wheel pulses
-    p.basePwm     = speedPwm;
-    p.softPwm     = cfg::FOLLOW_SOFT_PWM[steerIdx];
-    p.hardPwm     = cfg::FOLLOW_HARD_PWM[steerIdx];
-    p.runMs       = cfg::FOLLOW_RUN_MS[runIdx];
-    p.lostMs      = cfg::FOLLOW_LOST_MS;
-    p.blackMs     = cfg::FOLLOW_BLACK_MS;
-    p.maxTurnDeg  = useImu ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;  // no IMU: no heading check
-    p.biasPwmPerS = cfg::FOLLOW_BIAS_PWM_PER_S;
-    p.biasMaxPwm  = cfg::FOLLOW_BIAS_MAX_PWM;
-    p.rescueMs    = cfg::FOLLOW_RESCUE_MS;
-    p.rescuePwm   = cfg::FOLLOW_RESCUE_PWM;
-    p.rescue2Ms   = cfg::FOLLOW_RESCUE2_MS;
+    p.wantEdge       = cfg::FOLLOW_EYE_ON_LINE == 'R' ? linefollow::Edge::LineUnderRightEye
+                     : cfg::FOLLOW_EYE_ON_LINE == 'L' ? linefollow::Edge::LineUnderLeftEye
+                                                      : linefollow::Edge::None;
+    p.eyesWide        = cfg::LINE_EYES_WIDER_THAN_LINE;
+    p.searchPwm       = cfg::FOLLOW_SEARCH_PWM;
+    p.finePwm         = cfg::FOLLOW_SEARCH_FINE_PWM;
+    p.searchTimeoutMs = cfg::FOLLOW_SEARCH_TIMEOUT_MS;
+    p.eyeGapDeg       = cfg::FOLLOW_EYE_GAP_DEG;
+    p.sweepDeg        = gyroRun ? cfg::FOLLOW_SWEEP_DEG : 0.0f;   // calibrated gyro: sweep by real heading
+    p.sweepPulses     = cfg::FOLLOW_SWEEP_PULSES;                 // fallback: sweep by wheel pulses
+    p.seekHoldMs      = 0;                                        // hand off straight to forward following
+    p.basePwm        = speedPwm;
+    p.softPwm        = cfg::FOLLOW_SOFT_PWM[steerIdx];
+    p.hardPwm        = cfg::FOLLOW_HARD_PWM[steerIdx];
+    p.runMs          = cfg::FOLLOW_RUN_MS[runIdx];
+    p.lostMs         = cfg::FOLLOW_LOST_MS;
+    p.blackMs        = cfg::FOLLOW_BLACK_MS;
+    p.maxTurnDeg     = gyroRun ? cfg::FOLLOW_MAX_TURN_DEG : 0.0f;
+    p.biasPwmPerS    = cfg::FOLLOW_BIAS_PWM_PER_S;
+    p.biasMaxPwm     = cfg::FOLLOW_BIAS_MAX_PWM;
+    p.edgeBiasWeight = cfg::FOLLOW_EDGE_BIAS_WEIGHT;
+    if (steerIdx == cfg::FOLLOW_STEER_DEFAULT) {
+        p.settleMs       = cfg::FOLLOW_SETTLE_MS;
+        p.settledSoftPwm = cfg::FOLLOW_SETTLED_SOFT_PWM;
+    }
+    p.rescueMs       = cfg::FOLLOW_RESCUE_MS;
+    p.rescuePwm      = cfg::FOLLOW_RESCUE_PWM;
+    p.rescue2Ms      = cfg::FOLLOW_RESCUE2_MS;
     return p;
 }
 
 void startFollow(uint32_t now) {
     if (running) stopAll(now, F("line following starts"));
+    lineTurn.cancel();
+    gyroRun = gyroFresh(now);
+    damper.reset();
     follower.setParams(followParams());
     followEnc0[0]  = readPulses(0);
     followEnc0[1]  = readPulses(1);
@@ -1026,12 +1084,14 @@ void startFollow(uint32_t now) {
     out.print(F("# line following: search +-"));
     out.print(cfg::FOLLOW_SWEEP_DEG, 0);
     if (p.sweepDeg > 0.0f) {
-        out.print(F(" deg (IMU), then follow for "));
+        out.print(F(" deg (IMU), hold "));
     } else {
         out.print(F(" deg ("));
         out.print(p.sweepPulses);
-        out.print(F(" pulses, no IMU), then follow for "));
+        out.print(F(" pulses, no IMU), hold "));
     }
+    out.print(p.seekHoldMs);
+    out.print(F(" ms, then follow for "));
     out.print(p.runMs / 1000);
     out.print(F(" s at PWM "));
     out.print(p.basePwm);
@@ -1039,11 +1099,20 @@ void startFollow(uint32_t now) {
     out.print(steerIdx + 1);
     out.print(F(" (soft "));
     out.print(p.softPwm);
+    if (p.settleMs) {
+        out.print(F(" -> settled "));
+        out.print(p.settledSoftPwm);
+        out.print(F(" after "));
+        out.print(p.settleMs);
+        out.print(F(" ms"));
+    }
     out.print(F(", hard "));
     out.print(p.hardPwm);
-    out.print(F(", learned bias up to "));
+    out.print(F(", bias up to "));
     out.print(p.biasMaxPwm);
-    out.print(F(", rescue "));
+    out.print(F(" [edge weight "));
+    out.print(p.edgeBiasWeight, 2);
+    out.print(F("], rescue "));
     out.print(p.rescuePwm);
     out.print(F(" after "));
     out.print(p.rescueMs);
@@ -1052,8 +1121,11 @@ void startFollow(uint32_t now) {
     out.print(F(" after "));
     out.print(p.rescue2Ms);
     out.print(F(" ms)"));
-    if (!imuOk) out.print(F(", no IMU: no heading check"));
-    if (scanOn) {
+    out.print(gyroRun ? F(", gyro ready") : F(", encoder mode (c calibrates gyro)"));
+    if (gyroRun && p.settleMs) out.print(F(" + yaw damping"));
+    if (turnRequested) {
+        out.print(F(", then 180-deg turn onto stripe (cube scan skipped for G)"));
+    } else if (scanOn) {
         out.print(F(", cube scan ON ("));
         out.print(cfg::SCAN_MIN_VALID_CM, 0);
         out.print('-');
@@ -1073,23 +1145,54 @@ void startFollow(uint32_t now) {
     out.print(F(". s or space stops"));
     desk::endReply(now);
     out.println(F("# L,t,place,left eye,right eye,pwm left,pwm right,heading   (B = black, W = white)"));
-    if (scanOn) {
+    if (scanOn && !turnRequested) {
         out.println(F("# U,t,cm,x_cm = ultrasonic while following   "
                       "O,t,kind,width seen,core width,distance,x first,x last,readings,faint = an object"));
     }
 }
 
 void updateFollow(uint32_t now) {
+    if (lineTurn.active()) {
+        if (now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
+        lastFollowMs = now;
+        const auto w = lineTurn.update(now, fwdPulses(0), fwdPulses(1), readEyes(),
+                                       headingDeg, gyroFresh(now));
+        if (w.left || w.right) {
+            pwm[2] = 0;
+            driveWheels(w.left, w.right, now);
+        } else if (ctlActive || pwm[0] || pwm[1]) {
+            stopSpeedCtl();
+            pwm[0] = pwm[1] = 0;
+            applyPwm();
+        }
+        if (!lineTurn.active()) {
+            using State = linefollow::LineTurn::State;
+            if (lineTurn.usesGyro() && lineTurn.state() != State::Fault) {
+                out.print(F("# measured turn deg "));
+                out.println(lineTurn.angle(headingDeg), 1);
+            }
+            if (lineTurn.state() == State::Aligned) out.println(F("# 180-deg turn DONE: left eye back on stripe"));
+            else if (lineTurn.state() == State::Fault) out.println(F("# 180-deg turn FAILED: sensor fault, stall or timeout"));
+            else out.println(F("# 180-deg turn MISSED: stripe not confirmed in window"));
+        }
+        return;
+    }
     if (!follower.active() || now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
     lastFollowMs = now;
-    const linefollow::Wheels w =
+    if (follower.phase() == linefollow::Phase::Search && gyroRun && !gyroFresh(now)) {
+        follower.stop(now);
+    }
+    linefollow::Wheels w =
         follower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
+    if (gyroRun && gyroFresh(now)) w = damper.apply(w, follower, follower.followMs());
     // The follower speaks of "forward" along the line; driveWheels turns that into each motor's PWM
     // (wheel signs, and the speed control if on).
     pwm[2] = 0;   // the arm stays off while the wheels drive
     driveWheels(w.left * cfg::FOLLOW_DIRECTION, w.right * cfg::FOLLOW_DIRECTION, now);
 
     const linefollow::Phase ph = follower.phase();
+    if (ph == linefollow::Phase::Follow && follower.place() == linefollow::Place::OnEdge)
+        lastEdgeMs = now;
     if (ph == linefollow::Phase::Ended) {
         const bool wasCtl = ctlActive;
         stopSpeedCtl();
@@ -1100,19 +1203,29 @@ void updateFollow(uint32_t now) {
             printTrims();
             out.println();
         }
+        if (turnRequested) {
+            turnRequested = false;
+            const auto place = follower.place();
+            if (follower.result() == linefollow::Result::TimeUp &&
+                (place == linefollow::Place::OnEdge || place == linefollow::Place::OffNear) &&
+                now - lastEdgeMs < cfg::FOLLOW_RESCUE_MS) {
+                out.println(F("# timed run complete, spinning 180 deg back onto stripe"));
+                lineTurn.start(millis(), gyroRun && gyroFresh(now));
+            } else {
+                out.println(F("# 180-deg turn skipped: run did not finish cleanly on the stripe"));
+            }
+        }
         return;
     }
     if (ph != lastPhase) {
         out.println(follower.edge() == linefollow::Edge::LineUnderLeftEye
                         ? F("# line found: LEFT eye on the line (riding its right edge), following")
                         : F("# line found: RIGHT eye on the line (riding its left edge), following"));
-        if (ph == linefollow::Phase::Follow) {
+        if (ph == linefollow::Phase::Follow && !turnRequested) {
             beginScan(now);
-            resetLineDir(now);
         }
     }
-    if (ph == linefollow::Phase::Follow) sampleLineDir(now);
-    if (updateScan(now)) {
+    if (!turnRequested && updateScan(now)) {
         if (holding) {   // the jaws are full: report it, don't stop
             out.println(F("# (the jaws already hold a cube: following on)"));
         } else {
@@ -1141,7 +1254,7 @@ uint8_t  gripOut     = cfg::GRIP_DC_OUT;
 int16_t  gripPwmNow  = 0;
 uint32_t gripStopMs  = 0;
 uint32_t gripSinceMs = 0;
-long     gripShutMs  = 0;   // how far the jaws are closed, ms of closing
+long     gripShutMs  = cfg::GRIP_TRAVEL_MS;   // how far the jaws are closed (taken as closed at start-up)
 
 bool gripCloses(int16_t p) { return (p > 0) == (cfg::GRIP_CLOSE_SIGN > 0); }
 
@@ -1233,6 +1346,8 @@ void updateGrip(uint32_t now) {
 // The pick stops cfg::ARM_IN_STOP_PULSES + margin before 0; loop() cuts OUT moves at
 // cfg::ARM_OUT_MAX_PULSES (the OUT end has no stop at all).
 void setArmZero(uint32_t now) {
+    turnRequested = false;
+    lineTurn.cancel();
     if (follower.active()) stopFollow(now);
     endStep(now, F("arm zero"));
     cancelPick(F("arm zero"));
@@ -1328,12 +1443,20 @@ void ledSet(bool on) {
     digitalWrite(cfg::COLOR_LED_PIN, on ? HIGH : LOW);
 }
 
+// Stop and restart the BH1745's 160 ms integration from zero (clears VALID).
+// Called right after switching the white LEDs so every measurement is 100% pure ON or pure OFF.
+bool colourRestart() {
+    return i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, cfg::COLOR_GAIN_BITS)
+        && i2cWrite(cfg::COLOR_I2C_ADDR, COLOR_REG_MODE_CONTROL2, 0x10 | cfg::COLOR_GAIN_BITS);
+}
+
 void ledEngineStart(uint32_t now) {
     ledEngine   = true;
     havePrev    = false;
     prevFresh   = false;
-    skipPairs   = 1;
-    ledSet(true);   // the measurement running now may be half on, half off: its pair is skipped below
+    skipPairs   = 0;
+    ledSet(false);          // start with a clean LED-OFF measurement, then LED-ON
+    colourRestart();
     lastValidMs = now;
     lastPollMs  = now;
 }
@@ -1348,9 +1471,9 @@ void ledBaseReset() {
     ledBaseN = 0;
 }
 
-// While the engine runs: when the chip has a new measurement, read it and switch the LEDs for the
-// next one. With the measurement before, that is an on / off pair: returns true and its colour
-// (prints a C line). False: no new pair yet (or the sensor did not answer).
+// While the engine runs: wait for VALID, read the finished measurement, switch the LEDs and
+// restart the 160 ms integration from zero for the next one. Pairs each reading with the one
+// before it (pure ON minus pure OFF) and returns true with the classified colour.
 bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
     if (now - lastPollMs < cfg::COLOR_POLL_MS) return false;
     lastPollMs = now;
@@ -1361,7 +1484,7 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
         ledEngineStop();
         return false;
     }
-    const bool fresh = (m2 & 0x80) != 0;   // VALID: a new measurement since the last look
+    const bool fresh = (m2 & 0x80) != 0;   // VALID: our restarted 160 ms measurement has finished
     if (!fresh) {
         if (now - lastValidMs < cfg::COLOR_VALID_WAIT_MS) return false;
         if (!validWarned) {
@@ -1377,10 +1500,16 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
         v[3] == prevMeas[3]) {
         return false;   // read by time, but the same measurement again: wait for the new one
     }
-    lastValidMs = now;
     if (fresh) anyFresh = true;
     const bool thisOn = ledNow;
-    ledSet(!ledNow);   // the next measurement with the LEDs the other way
+    ledSet(!ledNow);        // switch LEDs, then restart a fresh 160 ms measurement from zero
+    if (!colourRestart()) {
+        out.println(F("# colour sensor write failed (cable?): C or 0 retries"));
+        colourOk = colourLive = false;
+        ledEngineStop();
+        return false;
+    }
+    lastValidMs = now;
     const bool pair    = havePrev && prevOn != thisOn;
     const bool trusted = (fresh && prevFresh) || !anyFresh;   // both measured whole (VALID), if VALID works
     uint16_t on[4], off[4];
@@ -1491,6 +1620,11 @@ uint32_t    lastPickMs      = 0;
 uint32_t    lastPickPrintMs = 0;
 pick::Phase lastPickPhase   = pick::Phase::Idle;
 long        closeAt         = 0;       // arm position when the jaws closed
+int16_t     armPwmNow       = 0;       // ramped arm PWM (soft start)
+bool        reachYawActive  = false;   // IMU orientation snapshotted when arm extension starts
+float       reachHeading    = 0.0f;    // IMU heading at start of REACH (deg)
+bool        yawNudging      = false;   // true while firing a short gentle yaw correction pulse
+uint32_t    yawTimerMs      = 0;       // end of current pulse, or end of settle pause
 
 pick::Params pickParams() {
     pick::Params p;
@@ -1548,8 +1682,57 @@ void printPickLine(uint32_t now, const pick::Out& o) {
 }
 
 void armOff() {
+    armPwmNow = 0;
     pwm[2] = 0;
     motorArm.setMotorPwm(0);
+}
+
+void reachYawStop() {
+    if (yawNudging || pwm[0] || pwm[1]) {
+        pwm[0] = pwm[1] = 0;
+        motorLeft.setMotorPwm(0);
+        motorRight.setMotorPwm(0);
+    }
+    yawNudging = false;
+}
+
+// Gentle immediate IMU orientation correction while the arm is extending (REACH / EXTRA).
+// Uses short micro-pulses with a settle pause so it corrects Z-twist without swaying left/right.
+void updateReachYaw(uint32_t now, pick::Phase ph) {
+    if (ph == pick::Phase::Reach && !reachYawActive) {
+        reachHeading   = headingDeg;
+        reachYawActive = gyroFresh(now);
+        yawNudging     = false;
+        yawTimerMs     = now;
+    }
+    const bool extending = (ph == pick::Phase::Reach || ph == pick::Phase::Extra);
+    if (!reachYawActive || !extending) {
+        reachYawStop();
+        return;
+    }
+    if (!gyroFresh(now)) {
+        reachYawStop();
+        reachYawActive = false;
+        return;
+    }
+    if (yawNudging) {
+        if (static_cast<int32_t>(now - yawTimerMs) >= 0) {
+            reachYawStop();
+            yawTimerMs = now + cfg::PICK_YAW_SETTLE_MS;
+        }
+        return;
+    }
+    if (static_cast<int32_t>(now - yawTimerMs) < 0) return;
+    const float err = reachHeading - headingDeg;   // + = twisted right, nudge left (-L, +R)
+    if (err >= cfg::PICK_YAW_TRIGGER_DEG || err <= -cfg::PICK_YAW_TRIGGER_DEG) {
+        const int16_t dir = err > 0.0f ? 1 : -1;
+        pwm[0] = static_cast<int16_t>(-dir * cfg::PICK_YAW_NUDGE_PWM) * wheelSign[0];
+        pwm[1] = static_cast<int16_t>( dir * cfg::PICK_YAW_NUDGE_PWM) * wheelSign[1];
+        motorLeft.setMotorPwm(pwm[0]);
+        motorRight.setMotorPwm(pwm[1]);
+        yawNudging = true;
+        yawTimerMs = now + cfg::PICK_YAW_NUDGE_MS;
+    }
 }
 
 bool startPick(uint32_t now, bool follow) {
@@ -1569,6 +1752,9 @@ bool startPick(uint32_t now, bool follow) {
     lastPickPhase   = picker.phase();
     ledBaseReset();
     closeAt         = 0;
+    armPwmNow       = 0;
+    reachYawActive  = false;
+    reachYawStop();
     if (holding) out.println(F("# (the jaws open first: the cube they hold drops)"));
     holding = false;
     out.print(F("# pick: "));
@@ -1589,6 +1775,8 @@ void cancelPick(const __FlashStringHelper* why) {
     if (!picker.active()) return;
     picker.stop();
     armOff();
+    reachYawActive = false;
+    reachYawStop();
     gripRun(0);
     out.print(F("# pick stopped ("));
     out.print(why);
@@ -1599,6 +1787,8 @@ void cancelPick(const __FlashStringHelper* why) {
 
 void endPick(uint32_t now) {
     armOff();
+    reachYawActive = false;
+    reachYawStop();
     gripRun(0);
     const float s = (now - pickStartMs) / 1000.0f;
     if (picker.phase() == pick::Phase::Done) {
@@ -1640,11 +1830,23 @@ void updatePick(uint32_t now) {
     if (now - lastPickMs < cfg::PICK_PERIOD_MS) return;
     lastPickMs = now;
     const pick::Out o = picker.update(armPos(), now);
-    pwm[2] = o.arm * cfg::ARM_OUT_SIGN;
+    const int16_t armTarget = o.arm * cfg::ARM_OUT_SIGN;
+    if (armTarget == 0 || (armPwmNow < 0 && armTarget > 0) || (armPwmNow > 0 && armTarget < 0)) {
+        armPwmNow = 0;
+    }
+    if (armPwmNow < armTarget) {
+        armPwmNow += cfg::PICK_ARM_RAMP_PWM;
+        if (armPwmNow > armTarget) armPwmNow = armTarget;
+    } else if (armPwmNow > armTarget) {
+        armPwmNow -= cfg::PICK_ARM_RAMP_PWM;
+        if (armPwmNow < armTarget) armPwmNow = armTarget;
+    }
+    pwm[2] = armPwmNow;
     motorArm.setMotorPwm(pwm[2]);
     const int16_t g = o.grip * cfg::GRIP_CLOSE_SIGN;
     if (g != gripPwmNow) gripRun(g);
     const pick::Phase ph = picker.phase();
+    updateReachYaw(now, ph);
     if (ph != lastPickPhase) {
         switch (ph) {
             case pick::Phase::Reach:
@@ -1719,7 +1921,8 @@ void printHelp() {
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z wheel encoders to 0, p status, v, h"));
     out.println(F("# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)"));
-    out.println(F("# g line following (search, then follow the edge), t run time, x steering 1 smooth/2 medium/3 strong"));
+    out.println(F("# g line following (search, then follow the edge), G timed follow + 180-deg turn onto stripe"));
+    out.println(F("# t run time 3/5/10/20 s, x steering 1 smooth/2 medium/3 strong"));
     out.print(F("# m speed "));
     for (uint8_t i = 0; i < cfg::FOLLOW_SPEED_CHOICES; ++i) {
         out.print(cfg::FOLLOW_SPEED_PWM[i]);
@@ -1755,6 +1958,7 @@ void printStatus(uint32_t now) {
     out.print(cfg::ARM_OUT_MAX_PULSES);
     out.print(F(" pulses out"));
     out.print(colourOk ? F(", colour sensor OK, ") : F(", colour sensor NOT answering, "));
+    out.print(!imuOk ? F("IMU NOT answering, ") : (calibrated ? F("gyro READY, ") : F("gyro uncalibrated (press c), ")));
     gripCount();
     printJaws();
     if (holding) out.print(F(", HOLDING a cube"));
@@ -1789,6 +1993,8 @@ bool handle(char c, uint32_t now) {
     switch (c) {
         case 's':
         case ' ':
+            turnRequested = false;
+            lineTurn.cancel();
             if (follower.active()) stopFollow(now);
             endStep(now, F("STOP command"));
             cancelPick(F("STOP command"));
@@ -1797,17 +2003,20 @@ bool handle(char c, uint32_t now) {
             out.print(F("# all motors off"));
             desk::endReply(now);
             return true;
+        case 'G':
         case 'g':
-            if (follower.active()) {        // a held key repeats: don't restart the search
-                out.print(F("# already line following (s or space stops)"));
+            if (follower.active() || lineTurn.active()) {   // a held key repeats: don't restart
+                out.print(F("# already line following / turning (s or space stops)"));
                 desk::endReply(now);
             } else if (picker.active()) {   // the arm may be out: never drive off with it
                 out.print(F("# picking: wait for it to end, or s stops it (then e brings the arm in)"));
                 desk::endReply(now);
-            } else if (cfg::FOLLOW_USE_IMU && biasLeft > 0) {   // the heading is frozen while calibrating
+            } else if (biasLeft > 0) {      // the heading is frozen while calibrating
                 out.print(F("# wait: gyro still calibrating (2 s), then press g again"));
                 desk::endReply(now);
             } else {
+                turnRequested = (c == 'G');
+                if (turnRequested) out.println(F("# G: timed follow, then 180-deg spin back onto stripe and stop"));
                 endStep(now, F("line following starts"));
                 startFollow(now);
             }
@@ -1944,6 +2153,8 @@ bool handle(char c, uint32_t now) {
                 desk::endReply(now);
                 return true;
             }
+            turnRequested = false;
+            lineTurn.cancel();
             if (follower.active()) stopFollow(now);
             endStep(now, F("pick key"));
             out.print(F("# pick NOW, from here"));
@@ -1991,8 +2202,9 @@ bool handle(char c, uint32_t now) {
         case 'c':
             if (!imuOk) imuOk = imuInit();
             if (imuOk) {
-                biasLeft = cfg::IMU_BIAS_SAMPLES;
-                biasSum  = 0.0f;
+                calibrated = false;
+                biasLeft   = cfg::IMU_BIAS_SAMPLES;
+                biasSum    = 0.0f;
                 out.print(F("# IMU: calibrating, keep the robot STILL for 2 s"));
             } else {
                 out.print(F("# IMU not found (colour sensor live is capital C)"));
@@ -2033,7 +2245,7 @@ void setup() {
     for (gripOut = 0; gripOut < cfg::DC_OUT_COUNT; ++gripOut) gripRun(0);   // every DC output held off
     gripOut = cfg::GRIP_DC_OUT;                                              // (pins not left floating)
     colourPower();   // it answers once the banner below has been printed
-    gripShutMs = 0;  // the jaws are taken as fully open at start-up
+    gripShutMs = cfg::GRIP_TRAVEL_MS;  // the jaws are taken as closed at start-up (clear of ultrasonic)
     armZero = readPulses(2);   // and the arm as fully in (e and 9 correct it)
 
     out.println();
@@ -2076,8 +2288,7 @@ void setup() {
                                                : F(", either eye on the line"));
     out.println(cfg::LINE_EYES_WIDER_THAN_LINE ? F(", eyes wider than the line (zig-zag on its edge)")
                                                : F(", eyes closer than the line"));
-    out.println(cfg::FOLLOW_USE_IMU ? F("# line following uses the IMU (start sweep, turned-too-much stop)")
-                                    : F("# line following does NOT use the IMU (sweep by wheel pulses)"));
+    out.println(F("# line following: settled soft 5 after 700 ms; calibrated gyro adds yaw damping and angle feedback on G"));
     out.println(speedCtl ? F("# wheel speed control ON (k switches it)")
                          : F("# wheel speed control OFF (k switches it)"));
     out.println(scanOn ? F("# cube scan while line following ON (o switches it)")
@@ -2093,8 +2304,7 @@ void setup() {
     out.println(F(" more after the colour sensor sees the cube (X)"));
     out.println(F("# arm: taken as fully IN now (= 0). If it is not: e brings it in (short pushes, stop once it "
                   "is in; 0 moves along), or 9 once it is in"));
-    out.println(F("# gripper: jaws taken as fully OPEN now (their position is counted from here; 8 and the "
-                  "pick never open them past that)"));
+    out.println(F("# gripper: jaws taken as CLOSED now (clear of ultrasonic; pick opens them before reaching)"));
     out.println(F("# left/right = standing behind the robot (wheel end), looking towards the ball"));
     out.println(F("# Battery pack must be ON for the motors. Start with the wheels off the table."));
     printHelp();
@@ -2105,14 +2315,12 @@ void setup() {
     Wire.setWireTimeout(cfg::I2C_TIMEOUT_US, true);
     imuOk    = imuInit();
     colourOk = colourInit();
-    // Gyro calibration starts by itself: line following uses the heading (start sweep, "turned too
-    // much" stop), and without the bias it drifts a few degrees every second. The board restarts
-    // when the monitor opens, a moment when nobody is touching the robot. c redoes it any time.
-    // Only when line following uses the IMU (cfg::FOLLOW_USE_IMU).
-    if (cfg::FOLLOW_USE_IMU && imuOk) {
-        biasLeft = cfg::IMU_BIAS_SAMPLES;
-        biasSum  = 0.0f;
-        out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s"));
+    // Auto-calibrate the gyro for 2 s at boot whenever the IMU answers (c redoes it any time).
+    if (imuOk) {
+        calibrated = false;
+        biasLeft   = cfg::IMU_BIAS_SAMPLES;
+        biasSum    = 0.0f;
+        out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s (c recalibrates any time)"));
     }
     lastImuMs = millis();
 }
@@ -2174,21 +2382,47 @@ void loop() {
         const float dt = (now - lastImuMs) / 1000.0f;
         lastImuMs = now;
         if (!imuSample()) {
-            out.println(F("# IMU read failed (cable?) - i to retry"));
-            imuOk = imuLive = false;
+            imuOk = imuLive = calibrated = false;
+            biasLeft = 0;
+            if (lineTurn.active() && lineTurn.usesGyro()) {
+                lineTurn.cancel();
+                stopSpeedCtl();
+                pwm[0] = pwm[1] = 0;
+                applyPwm();
+            }
+            out.println(F("# IMU read failed (cable?) - c to recalibrate when stopped"));
             return;
         }
         if (biasLeft > 0) {                       // calibrating: average gz while still
+            if (biasLeft == cfg::IMU_BIAS_SAMPLES) {
+                zSign   = acc(2) >= 0.0f ? 1.0f : -1.0f;
+                minRate = maxRate = gyro(2);
+                level   = true;
+            }
+            if (acc(2) * zSign < 0.70f || acc(2) * zSign > 1.30f ||
+                fabsf(acc(0)) > 0.35f || fabsf(acc(1)) > 0.35f) level = false;
+            if (gyro(2) < minRate) minRate = gyro(2);
+            if (gyro(2) > maxRate) maxRate = gyro(2);
             biasSum += gyro(2);
             if (--biasLeft == 0) {
+                if (!level || maxRate - minRate > 3.0f || fabsf(biasSum / cfg::IMU_BIAS_SAMPLES) > 15.0f) {
+                    out.println(F("# IMU: gyro moved or tilted during calibration - keep flat & still and press c"));
+                    return;
+                }
+                calibrated = true;
                 gyroBiasZ  = biasSum / cfg::IMU_BIAS_SAMPLES;
                 headingDeg = 0.0f;
-                out.print(F("# IMU: gyro z bias "));
+                out.print(F("# IMU: gyro READY, z bias "));
                 out.print(gyroBiasZ, 3);
-                out.println(F(" deg/s, heading set to 0"));
+                out.print(F(" deg/s (zSign "));
+                out.print(zSign > 0.0f ? F("+1") : F("-1"));
+                out.println(F("), heading set to 0"));
             }
         } else {
-            headingDeg += (gyro(2) - gyroBiasZ) * dt;
+            const float rate = (gyro(2) - gyroBiasZ) * zSign;
+            yawRateDegS = rate;
+            headingDeg += rate * dt;
+            damper.sample(rate);
         }
         if (imuLive && now - lastImuPrintMs >= 200) {
             lastImuPrintMs = now;
