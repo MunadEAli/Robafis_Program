@@ -68,6 +68,7 @@ constexpr uint8_t  SCAN_WEAK_WINDOW      = 8;      //   all within 3 cm of each 
 constexpr float    SCAN_WEAK_SPREAD_CM   = 3.0f;   //   at 22 cm answered 23.4 . . 22.9 . . . 21.8 21.3)
 constexpr uint8_t  SCAN_END_MISSES       = 3;      // plan: and ends after 3 misses in a row
 constexpr float    SCAN_CORE_BAND_CM     = 3.0f;   // core width: readings at most 3 cm beyond the distance
+constexpr float    SCAN_CENTER_BAND_CM   = 2.0f;   // cube centre: tighter band so grazing cone edges don't shift stop x
 constexpr float    SCAN_NOISE_MAX_CM     = 4.0f;   // width seen below this: stray echoes (cube: 6-9)
 constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // core width up to this at 12 cm: CUBE (cube 8.5; box 13.8)
 constexpr float    SCAN_CUBE_REF_CM      = 12.0f;  // the distance SCAN_CUBE_MAX_CM is for
@@ -82,7 +83,7 @@ constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube
 // two eyes). robot_design.h says 7 (ULTRASONIC_X_CM - ARM_X_CM): this is the measured value.
 // Tune it with a ruler after a line-up: jaws' middle d cm AHEAD of the cube's middle (farther along
 // the driving direction) -> make it d smaller; d cm short of it -> make it d bigger.
-constexpr float    GRIP_BEHIND_US_CM  = 8.0f;
+constexpr float    GRIP_BEHIND_US_CM  = 6.0f;
 constexpr bool     ALIGN_DEFAULT      = true;   // j switches it (off: stop where the scan decided, as before)
 constexpr uint8_t  ALIGN_PERIOD_MS    = 10;     // check the position 100 times a second
 constexpr float    ALIGN_TOLERANCE_CM = 0.5f;   // close enough (a cube is 3 cm, the jaws are wider)
@@ -111,10 +112,13 @@ constexpr uint8_t  LINE_DIR_SAMPLES     = 30;     // ...the line's direction = t
 constexpr uint8_t  LINE_DIR_MIN_SAMPLES = 6;      // fewer (followed too briefly): don't straighten
 constexpr uint16_t LINE_DIR_SKIP_MS     = 500;    // not the first 0.5 s after the line is found (still turning onto it)
 constexpr float    TURN_TOLERANCE_DEG   = 1.0f;   // close enough (1 deg = 0.3 cm at the jaws 18 cm away)
-constexpr int16_t  TURN_PWM             = 80;     // turning on the spot: left wheel -PWM, right +PWM...
-constexpr int16_t  TURN_SLOW_PWM        = 70;     // ...this for the last TURN_SLOW_ZONE_DEG
-constexpr float    TURN_SLOW_ZONE_DEG   = 4.0f;
-constexpr float    TURN_COAST_DEG       = 1.0f;   // first guess of the turn-on after a cut (then learned)
+constexpr int16_t  TURN_PWM             = 62;     // turning on the spot: left wheel -PWM, right +PWM...
+constexpr int16_t  TURN_SLOW_PWM        = 52;     // ...this for the last TURN_SLOW_ZONE_DEG
+constexpr float    TURN_SLOW_ZONE_DEG   = 5.0f;
+constexpr float    TURN_COAST_DEG       = 0.5f;   // small roll-on after gyro-braked cut (then learned)
+constexpr int16_t  TURN_BRAKE_PWM       = 65;     // brief reverse brake pulse on cut to kill freewheel coast
+constexpr float    TURN_BRAKE_STOP_DPS  = 8.0f;   // stop braking once gyro spin rate drops below this (deg/s)
+constexpr uint16_t TURN_BRAKE_MAX_MS    = 50;     // hard safety cap on brake pulse duration (ms)
 constexpr float    TURN_MIN_MOVE_DEG    = 0.3f;
 constexpr float    TURN_STILL_DEG       = 0.2f;   // less than 1 encoder pulse (0.24 deg) in ALIGN_STILL_MS: stopped
 constexpr float    TURN_MAX_DEG         = 20.0f;  // more off than this: the line's direction must be wrong, don't turn
@@ -218,11 +222,10 @@ constexpr uint8_t  ARM_SLOT         = 3;      // rack-and-pinion arm motor, unde
 // Arm direction (Munad, 10 Dec, hw_robot key 3): a positive PWM moves the arm OUT (away from the
 // body); its encoder counts up then (9 Dec logs).
 constexpr int8_t   ARM_OUT_SIGN     = 1;
-// Arm travel (Munad, 10 Dec, logs/device-monitor-261210-143219.log): the INNER end is a hard stop
-// (the 7th e push moved only 34 pulses: stalled there). From it, 8 pushes of 3 reach the OUT limit,
-// which the arm must never pass (no hard stop there): encoder -565 -> ~+290 = ~850 pulses (8 pushes
-// of 99-109, plus a few pulses of roll after each). An OUT move is cut when it reaches the limit.
-constexpr int16_t  ARM_OUT_MAX_PULSES    = 840;   // OUT limit from the inner end (~850 measured, a little inside)
+// Arm travel: the INNER end is a hard stop; the OUT end has none, so OUT moves are cut at the limit.
+// Since the LONGER RACK (14 Dec 2026) the limit is 1300 pulses from the inner end, and the rack still
+// has some travel left there (AlHaitham, 15 Dec). The old rack: ~850 pulses (10 Dec, limit 840).
+constexpr int16_t  ARM_OUT_MAX_PULSES    = 1300;   // OUT limit from the inner end
 constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
 // 10 Dec (Munad): driving the arm INTO its inner end (homing on it, retracting until it stalls) damages
 // the hardware. So nothing homes on it: 0 = the arm at start-up or at key 9 ("it is in now"), and 0
@@ -280,7 +283,7 @@ constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the ja
 // they are closed (ms closing minus ms opening: 0 = fully open ... GRIP_TRAVEL_MS = fully closed) and
 // 8 and the pick never open them more than that. Why: on 10 Dec (logs/device-monitor-261210-153636.log)
 // every pick opened them for 3 s even when they were open already, pushing them past fully open.
-// At start-up the jaws are taken as fully OPEN.
+// At start-up the jaws are taken as fully CLOSED (since 15 Dec: open, they get in the ultrasonic's way).
 constexpr uint16_t GRIP_TRAVEL_MS   = 2700;
 // The pick closes the jaws this long, from fully open, on the cube. 10 Dec (logs/device-monitor-
 // 261210-154552.log): 1.8 s closed on the cube but did not hold it (Munad: "needs to close more").
@@ -316,6 +319,16 @@ constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.0f, 3.0f, 4.0f, 5.0f};
 constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 3 cm: the sensor-to-jaws distance
 constexpr uint16_t PICK_PERIOD_MS      = 10;
 constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
+// Soft-start the arm motor during picking (reduces sudden reaction torque twisting the robot around Z):
+// ramp arm PWM by this step every PICK_PERIOD_MS (10 ms -> 0..100 in 200 ms); stops and reversals cut to 0 at once.
+constexpr int16_t  PICK_ARM_RAMP_PWM    = 5;
+// Gentle IMU yaw correction while the arm is extending (REACH / EXTRA):
+// snapshots IMU heading when extension starts; if orientation shifts past trigger deg,
+// fires one short gentle spin pulse and pauses to settle (no continuous swaying).
+constexpr float    PICK_YAW_TRIGGER_DEG = 0.8f;   // correct once IMU shifts by this many deg
+constexpr int16_t  PICK_YAW_NUDGE_PWM   = 58;     // gentle spin PWM
+constexpr uint16_t PICK_YAW_NUDGE_MS    = 30;     // short micro-nudge duration
+constexpr uint16_t PICK_YAW_SETTLE_MS   = 150;    // pause after each pulse before checking IMU again
 
 // ---------- Wheels desk test (hw_wheels) ----------
 // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
@@ -344,18 +357,27 @@ constexpr int8_t   FOLLOW_DIRECTION    = 1;      // line follower at the ball en
 // old motors. Then 'A' = whichever eye is on the line when g is pressed.)
 constexpr char     FOLLOW_EYE_ON_LINE  = 'L';
 constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 Hz, two-sample debounce
-// Spin speed while looking for the line at the start. 4 Dec: at 100 one spin took 4.8 s for 13 deg.
-constexpr uint8_t  FOLLOW_SEARCH_PWM   = 130;
-// The line follower is 12 cm ahead of the axle, so 15 deg of spin moves it 12 x sin 15 = 3.1 cm
-// sideways: the start sweep covers about 3 cm each side of where the robot was put down.
-// Measured with the IMU heading (4 Dec: the pulse estimate below gave only about 5 deg).
-constexpr float    FOLLOW_SWEEP_DEG    = 15.0f;
+// Spin speed while looking for the line at the start.
+constexpr uint8_t  FOLLOW_SEARCH_PWM       = 90;     // gentler sweep so it doesn't fly past the 1 cm tape
+constexpr uint8_t  FOLLOW_SEARCH_FINE_PWM  = 60;     // slow creep once either eye has spotted the tape
+constexpr uint8_t  FOLLOW_SEARCH_BRAKE_PWM = 90;     // active reverse-brake pulse cap when hitting the tape
+constexpr uint16_t FOLLOW_SEARCH_BRAKE_MS  = 35;     // duration of the active reverse-brake pulse
+constexpr uint16_t FOLLOW_SEARCH_TIMEOUT_MS = 4000;  // safety cap for the whole start search
+constexpr float    FOLLOW_EYE_GAP_DEG      = 5.0f;   // measured angle between left and right eyes (4.9 deg)
+// The line follower is 12 cm ahead of the axle, so 25 deg of spin moves it 12 x sin 25 = 5.1 cm
+// sideways each way.
+constexpr float    FOLLOW_SWEEP_DEG        = 25.0f;
 // IMU in line following. false = not used (Munad, 4 Dec: test the line follower alone for now):
 // the start sweep is measured in wheel pulses instead, and there is no "turned too much" stop.
 constexpr bool     FOLLOW_USE_IMU      = false;
 // The sweep in wheel pulses (average of both wheels), used without the IMU. 4 Dec: 32 pulses
-// turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 15 deg = 96.
-constexpr int32_t  FOLLOW_SWEEP_PULSES = 96;
+// turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 25 deg = 160.
+constexpr int32_t  FOLLOW_SWEEP_PULSES = 160;
+// Start acquisition hold and optional bounded local search settings.
+constexpr float    LINE_SEEK_DEG     = 8.0f;
+constexpr int16_t  LINE_SEEK_PWM     = 75;
+constexpr uint16_t LINE_SEEK_MS      = 1800;
+constexpr uint16_t LINE_SEEK_HOLD_MS = 40;     // pause spin 40 ms once the target sensor hits black
 // Steering presets (x key cycles them): PWM taken from one wheel and given to the other.
 // soft = on the edge or just off it, hard = after crossing the line.
 // 8 Dec: soft 35 (then the default) zig-zagged visibly. A simulation of this robot (see
@@ -369,6 +391,12 @@ constexpr uint8_t  FOLLOW_STEER_DEFAULT = 0;    // smooth
 // off the edge than on it, so a steady drift is taken over and the zig-zag stays small.
 constexpr float    FOLLOW_BIAS_PWM_PER_S = 10.0f;
 constexpr int16_t  FOLLOW_BIAS_MAX_PWM   = 10;
+// Keep the selected eye on black most of the time: white on our side increases drift memory faster
+// than black reduces it.
+constexpr float    FOLLOW_EDGE_BIAS_WEIGHT = 0.30f;
+// Halve small left/right edge corrections after 700 ms of clean tracking without a recovery.
+constexpr uint16_t FOLLOW_SETTLE_MS        = 700;
+constexpr int16_t  FOLLOW_SETTLED_SOFT_PWM = 5;
 // Rescue: white on our side this long (a normal wobble lasts ~100 ms) -> correction at least
 // FOLLOW_RESCUE_PWM. Without it the smooth setting lost the line in 12 of 150 simulated starts
 // (put down crooked AND drifting); with it, none.
@@ -426,16 +454,30 @@ constexpr float CUBE_SIZE_CM                = 3.0f;   // resource cube edge
 // ---------- Drive (TBD: measure on the robot) ----------
 constexpr float ENC_PULSES_PER_REV = 8.0f;    // encoder pulses per motor-shaft turn
 constexpr float DRIVE_GEAR_RATIO   = 46.67f;  // 185 rpm motors (check motor label)
-// Distance a wheel rolls per encoder pulse (about 0.054 cm with the 6.4 cm design wheel; Munad measured
-// 6 cm on 8 Dec: 0.050). TBD: measure (drive along a tape measure, count pulses).
-constexpr float DRIVE_CM_PER_PULSE =
-    3.14159265f * WHEEL_DIAMETER_CM / (ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO);
+// Distance a wheel rolls per encoder pulse.
+// Measured 15 Dec 2026 (logs/device-monitor-261215-134107.log): straight drive 143.0 cm over
+// ~2598 mean pulses (L 2612, R 2583) -> 0.05504 cm/pulse (~18.17 pulses/cm, eff. wheel dia ~6.54 cm).
+constexpr float DRIVE_CM_PER_PULSE = 0.05504f;
 constexpr float ARM_GEAR_RATIO     = 75.0f;   // 86 rpm motor (check motor label)
 // Wheel pulses for a 1 degree spin on the spot (each wheel rolls (base/2) x angle). From the TBD
 // numbers above: about 2.1. TBD: measure with hw_robot l/r and the IMU heading.
 constexpr float SPIN_PULSES_PER_DEG =
     (WHEEL_BASE_CM / 2.0f) * (3.14159265f / 180.0f) / (3.14159265f * WHEEL_DIAMETER_CM)
     * ENC_PULSES_PER_REV * DRIVE_GEAR_RATIO;
+
+// ---------- Gyro yaw damping and 180-degree line turn (line_gyro.h, line_turn.h, hw_robot G) ----------
+constexpr float    LINE_RATE_FILTER     = 0.45f;
+constexpr float    LINE_RATE_GAIN       = 0.8f;    // PWM per deg/s while cruising on the black edge
+constexpr int16_t  LINE_RATE_LIMIT      = 4;       // max gyro damping adjustment per wheel
+constexpr uint16_t LINE_GYRO_GAP_MS     = 60;      // max age of a valid IMU sample
+constexpr float    LINE_TURN_SLOW_DEG   = 135.0f;  // slow down spin past this gyro angle
+constexpr float    LINE_TURN_MIN_DEG    = 165.0f;  // start accepting the stripe from this gyro angle
+constexpr float    LINE_TURN_MAX_DEG    = 195.0f;  // stop if stripe not found by this gyro angle
+constexpr uint16_t LINE_TURN_SETTLE_MS  = 250;     // brake before spin, and verify stripe after stopping
+constexpr uint16_t LINE_TURN_TIMEOUT_MS = 3500;
+constexpr int32_t  LINE_TURN_SLOW       = static_cast<int32_t>(130 * SPIN_PULSES_PER_DEG);
+constexpr int32_t  LINE_TURN_MIN        = static_cast<int32_t>(150 * SPIN_PULSES_PER_DEG);
+constexpr int32_t  LINE_TURN_LIMIT      = static_cast<int32_t>(215 * SPIN_PULSES_PER_DEG);
 
 // ---------- Timing ----------
 constexpr uint16_t CONTROL_PERIOD_MS = 10;    // main control loop, 100 Hz
@@ -455,6 +497,18 @@ constexpr float ZONE_Y_MIN  = 10.0f;
 constexpr float ZONE_Y_MAX  = 25.0f;
 
 constexpr float TURN_SPOT_X[2]  = {47.5f, 82.5f};
+
+// ---------- Autonomous test (AUTOTEST) measurements (Munad, 15 Dec 2026) ----------
+// Habitat drop: arm pulses from fully retracted that put a held cube inside the Habitat zone
+// (robot on the colony line, heading back towards x = 0, arm side facing the zones).
+constexpr int16_t PLACE_ARM_PULSES            = 746;
+// Start pose: robot facing the colony line, centred between the Observation (x = 20) and
+// Habitat (x = 42.5) zone centres, with the line ~15-16 cm ahead of the robot.
+// PROVISIONAL (AlHaitham, 15 Dec): we are free to choose the start; the plan said x = 47.5, now 31.25,
+// and it may still change. On the mat there is only the blue cube during the autotest.
+constexpr float   AUTOTEST_START_X_CM         = 31.25f;
+constexpr float   AUTOTEST_START_LINE_GAP_CM  = 15.5f;
+constexpr float   LINE_EYES_AHEAD_OF_AXLE_CM  = 12.0f;   // measured 8 Dec (Munad)
 constexpr float FENCE_MARGIN_CM = 3.0f;       // allowed x range: [R + 3, 130 - R - 3]
 
 }  // namespace cfg

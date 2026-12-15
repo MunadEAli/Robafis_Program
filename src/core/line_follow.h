@@ -114,15 +114,30 @@ struct Params {
     float    maxTurnDeg;    // largest heading change allowed while following; 0 = not checked
     // Learned bias towards the "in" eye's side, added to the soft correction (on the edge and just
     // off it): +biasPwmPerS per second off the edge, -biasPwmPerS per second on or past the line,
-    // at most +-biasMaxPwm. 0 = no bias. Starts at 0 on every run.
-    float    biasPwmPerS = 0.0f;
-    int16_t  biasMaxPwm  = 0;
+    // at most +-biasMaxPwm. edgeBiasWeight scales that rate while the target eye sees the stripe.
+    // 0 biasPwmPerS disables bias. Starts at 0 on every run.
+    float    biasPwmPerS    = 0.0f;
+    int16_t  biasMaxPwm     = 0;
+    float    edgeBiasWeight = 1.0f;
     // Rescue: off the edge (white, our side) for rescueMs or longer, the soft correction becomes
     // rescuePwm - the robot is drifting away, not just wobbling. 0 = no rescue.
     uint32_t rescueMs    = 0;
     int16_t  rescuePwm   = 0;
     // Second stage: still off the edge after rescue2Ms, the correction becomes hardPwm. 0 = none.
     uint32_t rescue2Ms   = 0;
+    // Optional spin-stop confirmation hold on acquisition, bounded local search, and softer
+    // steady-state corrections after tracking without a recovery. Zero disables each feature.
+    uint16_t seekMs          = 0;
+    uint16_t seekHoldMs      = 0;
+    uint16_t settleMs        = 0;
+    int16_t  settledSoftPwm  = 0;
+    // Smart start sweep: gentler creep speed once either sensor spots the stripe, active
+    // reverse-braking on stripe hit/overshoot, and logged-angle homing back to the stripe.
+    int16_t  finePwm         = 0;     // 0 = disabled (legacy sweep behaviour)
+    int16_t  brakePwm        = 0;     // active reverse-brake PWM cap (0 = passive coast only)
+    uint16_t brakeMs         = 0;     // duration of active reverse-brake pulse, ms
+    uint16_t searchTimeoutMs = 0;     // overall search timeout, ms (0 = none)
+    float    eyeGapDeg       = 5.0f;  // angular spacing between left and right sensors
 };
 
 constexpr int16_t PWM_LIMIT = 255;
@@ -147,8 +162,17 @@ public:
         edge_        = Edge::None;
         place_       = Place::OffNear;
         near_        = true;
-        sweep_       = 0;
-        markLeft_    = encLeft;
+        sweep_         = 0;
+        seekingEdge_   = false;
+        spinDir_       = 0;
+        seenLeft_      = false;
+        seenRight_     = false;
+        leftHeading_   = headingDeg;
+        rightHeading_  = headingDeg;
+        hasTarget_     = false;
+        targetHeading_ = headingDeg;
+        homeDir_       = 0;
+        markLeft_      = encLeft;
         markRight_   = encRight;
         haveRaw_     = false;
         bias_        = 0.0f;
@@ -208,17 +232,117 @@ private:
         last_ = now;
     }
 
+    static Wheels spinWheels(int8_t dir, int16_t speed) {
+        // dir > 0 = spin left (-speed, +speed); dir < 0 = spin right (+speed, -speed).
+        return dir > 0 ? Wheels{static_cast<int16_t>(-speed), speed}
+                       : Wheels{speed, static_cast<int16_t>(-speed)};
+    }
+
+    Wheels beginFollow(uint32_t now, Edge edge, float headingDeg) {
+        edge_         = edge;
+        phase_        = Phase::Follow;
+        place_        = Place::OnEdge;
+        near_         = true;
+        followStart_  = placeSince_ = last_ = lastSteer_ = lastRecovery_ = now;
+        headingStart_ = headingDeg;
+        return follow(now, headingDeg);
+    }
+
     Wheels search(uint32_t now, int32_t encLeft, int32_t encRight, float headingDeg) {
+        if (p_.searchTimeoutMs && now - followStart_ >= p_.searchTimeoutMs) {
+            end(now, Result::NoLine);
+            return {0, 0};
+        }
+        if (p_.seekMs && (now - followStart_ >= p_.seekMs ||
+            (eyes_.leftBlack && eyes_.rightBlack))) {
+            end(now, Result::NoLine);
+            return {0, 0};
+        }
+
         const Edge seen = eyes_.leftBlack == eyes_.rightBlack ? Edge::None            // no edge
                         : eyes_.leftBlack ? Edge::LineUnderLeftEye : Edge::LineUnderRightEye;
-        if (seen != Edge::None && (p_.wantEdge == Edge::None || p_.wantEdge == seen)) {
-            edge_         = seen;
-            phase_        = Phase::Follow;
-            place_        = Place::OnEdge;
-            near_         = true;
-            followStart_  = placeSince_ = last_ = lastSteer_ = now;
-            headingStart_ = headingDeg;
-            return follow(now, headingDeg);
+        const bool isTarget = (seen != Edge::None && (p_.wantEdge == Edge::None || p_.wantEdge == seen));
+        const bool wantLeft = (p_.wantEdge != Edge::LineUnderRightEye);
+        const Edge wanted   = (p_.wantEdge == Edge::None) ? Edge::LineUnderLeftEye : p_.wantEdge;
+
+        // Record gyro angles whenever either sensor sees the black stripe.
+        if (p_.finePwm > 0) {
+            if (eyes_.leftBlack) {
+                seenLeft_    = true;
+                leftHeading_ = headingDeg;
+            }
+            if (eyes_.rightBlack) {
+                seenRight_    = true;
+                rightHeading_ = headingDeg;
+            }
+            if (isTarget || (eyes_.leftBlack && eyes_.rightBlack)) {
+                hasTarget_     = true;
+                targetHeading_ = headingDeg;
+            } else if (seen != Edge::None) {
+                hasTarget_     = true;
+                targetHeading_ = wantLeft ? (headingDeg - p_.eyeGapDeg) : (headingDeg + p_.eyeGapDeg);
+                homeDir_       = wantLeft ? -1 : 1;
+            }
+        }
+
+        if (isTarget) {
+            // Optional stationary hold only when seekHoldMs is enabled (0 for immediate handoff).
+            if (p_.seekHoldMs) {
+                if (!seekingEdge_) { seekingEdge_ = true; edgeSince_ = now; }
+                if (now - edgeSince_ < p_.seekHoldMs ||
+                    lastRaw_.leftBlack != eyes_.leftBlack || lastRaw_.rightBlack != eyes_.rightBlack) {
+                    spinDir_ = 0;
+                    return {0, 0};
+                }
+            }
+            return beginFollow(now, seen, headingDeg);
+        }
+        seekingEdge_ = false;
+
+        // If both sensors have seen the stripe during the sweep, we know the line's gyro angle:
+        // once pointed within +-2 deg of the logged wanted-eye heading, start forward line following!
+        if (p_.finePwm > 0 && hasTarget_) {
+            if (p_.sweepDeg > 0.0f) {
+                const float aim = (seenLeft_ && seenRight_)
+                    ? (wantLeft ? leftHeading_ : rightHeading_)
+                    : targetHeading_;
+                const float err = aim - headingDeg;
+                if (seenLeft_ && seenRight_ && fabsf(err) <= 2.0f) {
+                    return beginFollow(now, wanted, headingDeg);
+                }
+                const int8_t dir = err >= 0.0f ? 1 : -1;
+                spinDir_ = dir;
+                return spinWheels(dir, p_.finePwm);
+            }
+            const int8_t dir = homeDir_ != 0 ? homeDir_ : (spinDir_ != 0 ? spinDir_ : 1);
+            spinDir_ = dir;
+            return spinWheels(dir, p_.finePwm);
+        }
+
+        if (p_.seekMs) {
+            // Fixed origin, so coasting on reversal cannot accumulate across sweeps.
+            // Encoder signs may be raw, so use magnitude only for the backup limit.
+            const int32_t travel = (abs32(encLeft - markLeft_) + abs32(encRight - markRight_)) / 2;
+            if (travel > 2 * p_.sweepPulses) {
+                end(now, Result::NoLine);
+                return {0, 0};
+            }
+            const float angle = headingDeg - markHeading_;
+            const bool reached = p_.sweepDeg > 0.0f
+                ? (sweep_ == 0 ? angle >= p_.sweepDeg :
+                   sweep_ == 1 ? angle <= -p_.sweepDeg : angle >= 0.0f)
+                : (sweep_ == 0 ? travel >= p_.sweepPulses :
+                   sweep_ == 1 ? travel <= 2 :
+                   sweep_ == 2 ? travel >= p_.sweepPulses : travel <= 2);
+            const uint8_t legs = p_.sweepDeg > 0.0f ? 3 : 4;
+            if (reached && ++sweep_ >= legs) {
+                end(now, Result::NoLine);
+                return {0, 0};
+            }
+            const bool right = sweep_ == 1 || (legs == 4 && sweep_ == 2);
+            const int8_t dir = right ? -1 : 1;
+            spinDir_ = dir;
+            return spinWheels(dir, p_.searchPwm);
         }
         // Sweeps: left 1, right 2, left 1 (back to where it started). Then give up.
         const float factor = (sweep_ == 1) ? 2.0f : 1.0f;
@@ -239,9 +363,9 @@ private:
             markRight_   = encRight;
             markHeading_ = headingDeg;
         }
-        const int16_t s = p_.searchPwm;
-        return sweep_ == 1 ? Wheels{s, static_cast<int16_t>(-s)}     // spin right
-                           : Wheels{static_cast<int16_t>(-s), s};    // spin left
+        const int8_t dir = (sweep_ == 1) ? -1 : 1;
+        spinDir_ = dir;
+        return spinWheels(dir, p_.searchPwm);
     }
 
     Place classify() const {
@@ -277,7 +401,9 @@ private:
         // "too far in" (edge, on the line, crossed).
         if (p_.biasPwmPerS > 0.0f) {
             const float dt = static_cast<float>(now - lastSteer_) / 1000.0f;
-            bias_ += (pl == Place::OffNear ? 1.0f : -1.0f) * p_.biasPwmPerS * dt;
+            float direction = pl == Place::OffNear ? 1.0f : -1.0f;
+            if (pl == Place::OnEdge) direction *= p_.edgeBiasWeight;
+            bias_ += direction * p_.biasPwmPerS * dt;
             if (bias_ >  p_.biasMaxPwm) bias_ =  p_.biasMaxPwm;
             if (bias_ < -p_.biasMaxPwm) bias_ = -p_.biasMaxPwm;
         }
@@ -287,6 +413,15 @@ private:
         int32_t soft = p_.softPwm;
         if (p_.rescueMs > 0 && offFor >= p_.rescueMs && p_.rescuePwm > soft) soft = p_.rescuePwm;
         if (p_.rescue2Ms > 0 && offFor >= p_.rescue2Ms && p_.hardPwm > soft) soft = p_.hardPwm;
+
+        // Keep full steering during acquisition and recovery. Only soften the normal
+        // alternation between the edge and nearby white, leaving the learned trim intact.
+        if (pl == Place::Crossed || pl == Place::OffFar || pl == Place::OnLine || soft > p_.softPwm) {
+            lastRecovery_ = now;
+        } else if (p_.settleMs && now - lastRecovery_ >= p_.settleMs &&
+                   p_.settledSoftPwm > 0 && p_.settledSoftPwm < soft) {
+            soft = p_.settledSoftPwm;
+        }
 
         // How hard to turn towards the "in" eye's side (negative = towards the other side).
         int32_t turnIn = 0;
@@ -313,6 +448,16 @@ private:
     bool     near_ = true;
     uint8_t  sweep_ = 0;
     int32_t  markLeft_ = 0, markRight_ = 0;
+    bool     seekingEdge_ = false;
+    uint32_t edgeSince_ = 0;
+    int8_t   spinDir_ = 0;
+    bool     seenLeft_ = false;
+    bool     seenRight_ = false;
+    float    leftHeading_ = 0.0f;
+    float    rightHeading_ = 0.0f;
+    bool     hasTarget_ = false;
+    float    targetHeading_ = 0.0f;
+    int8_t   homeDir_ = 0;
     bool     haveRaw_ = false;
     Eyes     eyes_{false, false};
     Eyes     lastRaw_{false, false};
@@ -320,7 +465,7 @@ private:
     float    headingStart_ = 0.0f;
     float    markHeading_ = 0.0f;
     float    bias_ = 0.0f;              // learned steady correction towards the "in" eye, PWM
-    uint32_t lastSteer_ = 0;
+    uint32_t lastSteer_ = 0, lastRecovery_ = 0;
     uint32_t msIn_[PLACES] = {0, 0, 0, 0, 0};
 };
 
