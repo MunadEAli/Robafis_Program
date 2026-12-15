@@ -17,7 +17,7 @@ What we changed, what we tried, and what came out of it. Newest day first.
 | Line following | works | |
 | Find the cube, line up | works | jaws offset 6 cm, to be confirmed with a ruler |
 | Pick | partly | 6 blue cubes picked on 14-15 Dec; 10.9-16.7 s each |
-| 180-degree turn (`G`) | partly | turns 176-181 deg, but has never ended with the stripe confirmed |
+| 180-degree turn (`G`) | works | to the right, 4 out of 4 ended on the stripe, 2.0 s |
 | Place in Habitat | not written | arm distance measured: 746 pulses |
 | Full sequence, HMI START / STOP, boundary stop, deposit timer | not written | |
 
@@ -25,18 +25,36 @@ What we changed, what we tried, and what came out of it. Newest day first.
 
 | Date | What | Value | Status |
 | --- | --- | --- | --- |
-| 15 Dec | Auto-test start position | x = 31.25 cm, facing the line, ~15.5 cm from it (the plan said 47.5) | provisional: we are free to choose |
+| 15 Dec | Auto-test start position | x = 31.25 cm, facing the line, ~15.5 cm from the line sensors to it (the plan said 47.5) | provisional: we are free to choose |
 | 15 Dec | Objects on the mat in the auto-test | only the blue cube | confirmed |
 | 14 Dec | Arm OUT limit, longer rack | 1300 pulses, some travel left beyond (old rack: 840) | confirmed |
 | 15 Dec | Arm distance for the Habitat drop | 746 pulses | measured, not used yet |
 | 15 Dec | Wheel travel | 0.05504 cm per pulse (143.0 cm = 2598 pulses) | measured |
-| 15 Dec | Wheel axle to jaws | 8-8.5 cm | measured; ahead of or behind the axle still to be confirmed |
-| 15 Dec | Wheel axle to ball | 11.5-12 cm | measured |
+| 15 Dec | Middle of the jaws | 8-8.5 cm ahead of the wheel axle (towards the ball) | measured |
+| 15 Dec | Ball | 11.5-12 cm ahead of the axle | measured |
+| 15 Dec | Front-most point of the robot | ~19 cm ahead of the axle | measured |
+| 15 Dec | Rear-most point (batteries) | ~8 cm behind the axle | measured |
+| 15 Dec | Width, outer edge of wheel to wheel | 14 cm | measured |
+| 15 Dec | Retracted gripper | sticks out ~10 cm beyond the left wheel | measured |
+| 15 Dec | What counts as inside the colony | the points touching the ground: both wheels and the ball | confirmed (AlHaitham) |
 
 `include/robot_design.h` still has the design values (arm at 0 cm, front at 9 cm from the axle), so the
-turning-radius check does not describe the real robot yet.
+turning-radius check does not describe the real robot. Only the ground contacts count for the rules: the
+ball turns at ~12 cm from the axle's middle, within the 12.5 cm limit. The overhang (front ~19 cm, gripper
+~10 cm on the left) can still touch cubes or the other robot.
 
 ## 15 December 2026
+
+### 180-degree turn to the RIGHT, with a log of the eyes - works
+- **Changed:** `G` turns right instead of left (`LINE_TURN_LEFT = false`), so the front and the gripper
+  swing mostly over our own colony, not the deposits. The stripe counts from 150 deg (165 before).
+- **New:** `T` lines show the angle and both eyes during the turn and after it stops.
+- **Result:** 4 out of 4 valid runs ended on the stripe, at 178-184 deg, in 2.0 s. Two more runs do not count:
+  battery off (the turn stopped itself) and USB cable tangled (stopped at 151 deg, stripe missed).
+  `tests/results/2026-12-15_turn_right.csv`, log 261215-161817.
+- **Seen:** the left eye reaches the stripe at 174-180 deg and the robot rolls on 2-3 deg after the cut. Other black
+  lines are crossed up to ~130 deg, so the 150 deg start of the window leaves ~20 deg of margin.
+- **Decision:** kept. Still to check: following the line back after the turn, and turning with a cube in the jaws.
 
 Every pick of 14-15 Dec is in `tests/results/2026-12-15_pick_runs.csv`.
 

@@ -156,6 +156,9 @@ linefollow::Follower follower;
 linefollow::LineTurn lineTurn;
 bool     turnRequested     = false;
 uint32_t lastEdgeMs        = 0;
+uint32_t lastTurnPrintMs   = 0;                        // T lines: on every change of the eyes or state
+linefollow::Eyes            lastTurnEyes{false, false};
+linefollow::LineTurn::State lastTurnState = linefollow::LineTurn::State::Idle;
 uint8_t  steerIdx          = cfg::FOLLOW_STEER_DEFAULT;
 uint8_t  runIdx            = cfg::FOLLOW_RUN_DEFAULT;
 uint32_t lastFollowMs      = 0;
@@ -1151,11 +1154,47 @@ void startFollow(uint32_t now) {
     }
 }
 
+const __FlashStringHelper* turnStateName(linefollow::LineTurn::State s) {
+    using State = linefollow::LineTurn::State;
+    switch (s) {
+        case State::Brake:   return F("BRAKE");
+        case State::Spin:    return F("SPIN");
+        case State::Verify:  return F("VERIFY");
+        case State::Aligned: return F("ALIGNED");
+        case State::Missed:  return F("MISSED");
+        case State::Fault:   return F("FAULT");
+        default:             return F("IDLE");
+    }
+}
+
+// T line of the 180-deg turn: when the eyes or the state change, and every FOLLOW_REPORT_MS.
+void printTurnLine(uint32_t now, linefollow::Eyes eyes, linefollow::Wheels w) {
+    const auto st = lineTurn.state();
+    if (st == lastTurnState && eyes.leftBlack == lastTurnEyes.leftBlack &&
+        eyes.rightBlack == lastTurnEyes.rightBlack && now - lastTurnPrintMs < cfg::FOLLOW_REPORT_MS) return;
+    lastTurnState   = st;
+    lastTurnEyes    = eyes;
+    lastTurnPrintMs = now;
+    out.print(F("T,"));
+    out.print(now);
+    out.print(',');
+    out.print(turnStateName(st));
+    out.print(',');
+    out.print(lineTurn.angle(headingDeg), 1);
+    out.print(eyes.leftBlack ? F(",B,") : F(",W,"));
+    out.print(eyes.rightBlack ? 'B' : 'W');
+    out.print(',');
+    out.print(w.left);
+    out.print(',');
+    out.println(w.right);
+}
+
 void updateFollow(uint32_t now) {
     if (lineTurn.active()) {
         if (now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
         lastFollowMs = now;
-        const auto w = lineTurn.update(now, fwdPulses(0), fwdPulses(1), readEyes(),
+        const auto eyes = readEyes();
+        const auto w = lineTurn.update(now, fwdPulses(0), fwdPulses(1), eyes,
                                        headingDeg, gyroFresh(now));
         if (w.left || w.right) {
             pwm[2] = 0;
@@ -1165,6 +1204,7 @@ void updateFollow(uint32_t now) {
             pwm[0] = pwm[1] = 0;
             applyPwm();
         }
+        if (lineTurn.state() != linefollow::LineTurn::State::Brake) printTurnLine(now, eyes, w);
         if (!lineTurn.active()) {
             using State = linefollow::LineTurn::State;
             if (lineTurn.usesGyro() && lineTurn.state() != State::Fault) {
@@ -1209,8 +1249,11 @@ void updateFollow(uint32_t now) {
             if (follower.result() == linefollow::Result::TimeUp &&
                 (place == linefollow::Place::OnEdge || place == linefollow::Place::OffNear) &&
                 now - lastEdgeMs < cfg::FOLLOW_RESCUE_MS) {
-                out.println(F("# timed run complete, spinning 180 deg back onto stripe"));
-                lineTurn.start(millis(), gyroRun && gyroFresh(now));
+                out.println(cfg::LINE_TURN_LEFT ? F("# timed run complete, spinning 180 deg LEFT back onto stripe")
+                                                : F("# timed run complete, spinning 180 deg RIGHT back onto stripe"));
+                out.println(F("# T,t,state,deg turned,left eye,right eye,wheel left,wheel right (+ = forward)"));
+                lastTurnState = linefollow::LineTurn::State::Idle;
+                lineTurn.start(millis(), gyroRun && gyroFresh(now), cfg::LINE_TURN_LEFT);
             } else {
                 out.println(F("# 180-deg turn skipped: run did not finish cleanly on the stripe"));
             }

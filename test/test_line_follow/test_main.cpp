@@ -597,8 +597,8 @@ void test_gyro_turn_requires_valid_angle_and_stripe() {
     TEST_ASSERT_TRUE(t.state() == LineTurn::State::Brake);
     t.update(250, 0, 0, BW, 90, true);
     t.update(400, -50, 50, WW, 110, true);
-    t.update(1200, -330, 330, BW, 240, true);
-    TEST_ASSERT_EQUAL_INT16(cfg::TURN_SLOW_PWM, t.update(1205, -331, 331, BW, 241, true).right);
+    t.update(1200, -330, 330, BW, 230, true);
+    TEST_ASSERT_EQUAL_INT16(cfg::TURN_SLOW_PWM, t.update(1205, -331, 331, BW, 231, true).right);
     auto stale = t, missed = t;
     TEST_ASSERT_EQUAL_INT16(0, stale.update(1210, -332, 332, WW, 242, false).right);
     TEST_ASSERT_TRUE(stale.state() == LineTurn::State::Fault);
@@ -609,6 +609,31 @@ void test_gyro_turn_requires_valid_angle_and_stripe() {
     t.update(1700, -384, 384, BW, 271, true);
     TEST_ASSERT_TRUE(t.state() == LineTurn::State::Aligned);
     TEST_ASSERT_EQUAL_FLOAT(181.0f, t.angle(271));
+}
+
+// Turning right: heading and encoders run the other way, the right eye meets the stripe first.
+void test_turn_right_onto_stripe() {
+    LineTurn t;
+    t.start(0, true, false);
+    auto w = t.update(250, 0, 0, BW, 10, true);
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);
+    t.update(400, 50, -50, WW, -10, true);
+    t.update(900, 200, -200, BW, -80, true);             // a zone border: too early to count
+    t.update(905, 201, -201, BW, -81, true);
+    TEST_ASSERT_TRUE(t.state() == LineTurn::State::Spin);
+    w = t.update(1200, 340, -340, WB, -156, true);       // right eye first: goes on, slowly
+    TEST_ASSERT_EQUAL_INT16(cfg::TURN_SLOW_PWM, w.left);
+    TEST_ASSERT_EQUAL_INT16(-cfg::TURN_SLOW_PWM, w.right);
+    t.update(1300, 350, -350, BW, -160, true);
+    TEST_ASSERT_EQUAL_INT16(0, t.update(1305, 351, -351, BW, -161, true).left);
+    t.update(1600, 353, -353, BW, -162, true);
+    TEST_ASSERT_TRUE(t.state() == LineTurn::State::Aligned);
+    TEST_ASSERT_EQUAL_FLOAT(172.0f, t.angle(-162));
+
+    t.start(2000, true, false);                          // turns the wrong way: stops
+    t.update(2250, 0, 0, BW, 0, true);
+    t.update(2400, -30, 30, WW, 15, true);
+    TEST_ASSERT_TRUE(t.state() == LineTurn::State::Fault);
 }
 
 void test_damping_direction_limits_and_recovery() {
@@ -788,6 +813,7 @@ int main() {
     RUN_TEST(test_seek_overshoot_timeout_and_cancel);
     RUN_TEST(test_seek_returns_to_center_and_stops);
     RUN_TEST(test_gyro_turn_requires_valid_angle_and_stripe);
+    RUN_TEST(test_turn_right_onto_stripe);
     RUN_TEST(test_damping_direction_limits_and_recovery);
     RUN_TEST(test_turn_ignores_early_black_and_verifies_after_coast);
     RUN_TEST(test_turn_missing_line_and_stuck_sensor);

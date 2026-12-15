@@ -1,0 +1,9 @@
+# 180-deg turn to the right (hw_robot G, 3 s follow before it), log 261215-161817. Degrees turned.
+# last_border_seen = last black before 150 deg (ignored). Run 1: battery off, the turn stopped itself. Run 2: USB cable tangled.
+run,last_border_seen,right_eye_on_stripe,left_eye_on_stripe,power_cut,final,time_s,result
+1,,,,,,0.4,FAILED
+2,124.7,,,,151.1,1.9,MISSED
+3,122.3,172.3,177.9,178.6,181.8,2.0,DONE
+4,120.5,169.8,175.7,176.3,178.7,2.0,DONE
+5,123.9,174.1,180.1,180.8,183.9,2.0,DONE
+6,118.9,168.4,174.3,175.0,177.6,2.0,DONE

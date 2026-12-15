@@ -18,10 +18,12 @@ public:
     }
     void cancel() { state_ = State::Idle; }
     bool usesGyro() const { return gyro_; }
-    float angle(float heading) const { return heading - heading0_; }
+    // Degrees turned since the start, + in the direction of the turn.
+    float angle(float heading) const { return dir_ * (heading - heading0_); }
 
-    void start(uint32_t now, bool gyro = false) {
+    void start(uint32_t now, bool gyro = false, bool turnLeft = true) {
         gyro_ = gyro;
+        dir_  = turnLeft ? 1 : -1;
         since_ = now;
         state_ = State::Brake;
         cleared_ = candidate_ = false;
@@ -52,7 +54,7 @@ public:
             return {0, 0};
         }
         if (state_ != State::Spin) return {0, 0};
-        const int32_t l = l0_ - left, r = right - r0_;
+        const int32_t l = dir_ * (l0_ - left), r = dir_ * (right - r0_);
         const int32_t mean = (l + r) / 2;
         if (now - since_ >= cfg::LINE_TURN_TIMEOUT_MS || l < -8 || r < -8 ||
             l - r > 60 || r - l > 60 || (now - since_ >= 400 && (l < 5 || r < 5))) {
@@ -79,7 +81,7 @@ public:
         candidate_ = seen;
         const bool slow = gyro_ ? degrees >= cfg::LINE_TURN_SLOW_DEG : mean >= cfg::LINE_TURN_SLOW;
         const int16_t speed = !slow ? cfg::FOLLOW_SEARCH_PWM : cfg::TURN_SLOW_PWM;
-        return {static_cast<int16_t>(-speed), speed};
+        return {static_cast<int16_t>(-dir_ * speed), static_cast<int16_t>(dir_ * speed)};
     }
 
 private:
@@ -89,6 +91,7 @@ private:
     int32_t  r0_       = 0;
     float    heading0_ = 0.0f;
     bool     gyro_     = false;
+    int8_t   dir_      = 1;      // +1 turns left, -1 right
     bool     cleared_  = false;
     bool     candidate_ = false;
 };

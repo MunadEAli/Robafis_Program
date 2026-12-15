@@ -471,7 +471,12 @@ constexpr float    LINE_RATE_GAIN       = 0.8f;    // PWM per deg/s while cruisi
 constexpr int16_t  LINE_RATE_LIMIT      = 4;       // max gyro damping adjustment per wheel
 constexpr uint16_t LINE_GYRO_GAP_MS     = 60;      // max age of a valid IMU sample
 constexpr float    LINE_TURN_SLOW_DEG   = 135.0f;  // slow down spin past this gyro angle
-constexpr float    LINE_TURN_MIN_DEG    = 165.0f;  // start accepting the stripe from this gyro angle
+constexpr bool     LINE_TURN_LEFT       = false;   // right (15 Dec): the ~19 cm front and the gripper swing over our own
+                                                   // colony instead of over the deposits
+// Earliest angle at which the stripe is accepted. The robot's middle rides ~0.8 cm beside the stripe, so a
+// right turn should meet it at ~170 deg (a left one at ~190). Before that the eyes may cross our zones'
+// borders, at ~55-125 deg.
+constexpr float    LINE_TURN_MIN_DEG    = 150.0f;
 constexpr float    LINE_TURN_MAX_DEG    = 195.0f;  // stop if stripe not found by this gyro angle
 constexpr uint16_t LINE_TURN_SETTLE_MS  = 250;     // brake before spin, and verify stripe after stopping
 constexpr uint16_t LINE_TURN_TIMEOUT_MS = 3500;
