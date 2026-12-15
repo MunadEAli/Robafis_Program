@@ -1,0 +1,337 @@
+--- a/src/hwtest/robot.cpp
++++ b/src/hwtest/robot.cpp
+@@ -432,6 +432,7 @@
+ void endScan();
+ void endStep(uint32_t now, const __FlashStringHelper* why);
+ bool startPick(uint32_t now, bool follow);
++bool startPickRetry(uint32_t now);
+ void cancelPick(const __FlashStringHelper* why);
+ pick::Picker picker;
+ bool pickOn  = cfg::PICK_DEFAULT;   // P: pick after each cube line-up
+@@ -744,7 +745,15 @@
+ uint16_t     cubeStops       = 0;      // numbered, so a ruler result can be given for each one
+ float        cubeX           = 0.0f;   // the cube's middle (scan x, cm)
+ float        cubeDist        = 0.0f;   // its distance from the ultrasonic (about the arm's reach)
++float        alignTargetX    = 0.0f;   // current LineUp / Check target x (initial stop or micro-search offset)
+ bool         lineUpOk        = false;  // the last line-up / check ended DONE: the jaws are at the cube
++// Colour-sensor micro-search fallback (if initial reach misses a tilted cube)
++bool         pickSearchOn       = false;
++bool         pickSearchStepping = false;
++uint8_t      pickSearchStepIdx  = 0;   // 0 = initial stop, 1 = -2.5 cm, 2 = +2.5 cm
++float        pickOriginX        = 0.0f;
++long         pickSearchReachMax = 0;
++long         pickSearchClearPos = 0;
+ 
+ // Target heading for post-cube orientation: the IMU (or encoder) heading logged at the cube's centre.
+ float lineDir     = 0.0f;    // frozen when a cube stops the robot
+@@ -828,6 +837,7 @@
+ void beginStep(uint32_t now, Step s, float target) {
+     stopSpeedCtl();
+     step = s;
++    if (s == Step::LineUp) alignTargetX = target;
+     mover.setParams(s == Step::Turn ? turnParams() : lineUpParams());
+     mover.start(target, stepPos(), now);
+     stepStartMs     = now;
+@@ -839,6 +849,18 @@
+ }
+ 
+ void finishCube(uint32_t now) {
++    if (pickSearchStepping) {
++        pickSearchStepping = false;
++        if (!lineUpOk) {
++            pickSearchOn = false;
++            out.print(F("# micro-search: wheel step failed, arm left at "));
++            out.print(armPos());
++            out.println(F(" pulses: e brings it in"));
++            return;
++        }
++        startPickRetry(now);
++        return;
++    }
+     out.print(F("# cube stop #"));
+     out.print(cubeStops);
+     out.print(F(" finished"));
+@@ -892,7 +914,7 @@
+ }
+ 
+ void startCheck(uint32_t now) {
+-    beginStep(now, Step::Check, cubeX + cfg::GRIP_BEHIND_US_CM);
++    beginStep(now, Step::Check, alignTargetX);
+     printStepLine(now, stepPos(), 0);
+     if (!mover.active()) endStep(now, nullptr);
+ }
+@@ -911,6 +933,8 @@
+     const bool  turn = s == Step::Turn;
+     out.print(turn ? F("# straighten ") : (s == Step::Check ? F("# check ") : F("# line-up ")));
+     if (why) {   // a key: stop here
++        pickSearchOn       = false;
++        pickSearchStepping = false;
+         out.print(F("stopped: "));
+         out.println(why);
+         return;
+@@ -1742,7 +1766,26 @@
+         return false;
+     }
+     stopAll(now, F("pick starts"));
+-    picker.setParams(pickParams());
++    pick::Params p = pickParams();
++    pickSearchOn       = false;
++    pickSearchStepping = false;
++    pickSearchStepIdx  = 0;
++    if (follow && cubeDist > 0.0f && cfg::PICK_SEARCH_MAX_OFFSETS > 0) {
++        const long estPulses = static_cast<long>(cubeDist * cfg::PICK_PULSES_PER_US_CM + 0.5f);
++        long rMax = estPulses + cfg::PICK_SEARCH_PAST_PULSES;
++        if (rMax < cfg::PICK_SEARCH_MIN_LIMIT) rMax = cfg::PICK_SEARCH_MIN_LIMIT;
++        if (rMax > p.maxPulses) rMax = p.maxPulses;
++        long cPos = estPulses - cfg::PICK_SEARCH_CLEAR_PULSES;
++        if (cPos < p.inPulses) cPos = p.inPulses;
++        if (cPos >= rMax - 60) cPos = p.inPulses;
++        pickSearchOn        = true;
++        pickOriginX         = cubeX + cfg::GRIP_BEHIND_US_CM;
++        pickSearchReachMax  = rMax;
++        pickSearchClearPos  = cPos;
++        p.reachMaxPulses    = pickSearchReachMax;
++        p.failRetractPulses = pickSearchClearPos;
++    }
++    picker.setParams(p);
+     gripCount();   // the count up to now
+     picker.start(armPos(), now, static_cast<uint16_t>(gripShutMs));
+     pickFollow      = follow;
+@@ -1771,8 +1814,41 @@
+     return true;
+ }
+ 
++bool startPickRetry(uint32_t now) {
++    if (!colourOk) colourOk = colourInit();
++    if (!colourOk) {
++        pickSearchOn = false;
++        out.println(F("# micro-search: colour sensor does not answer, stopping"));
++        return false;
++    }
++    stopAll(now, F("micro-search pick"));
++    pick::Params p = pickParams();
++    p.reachMaxPulses    = pickSearchReachMax;
++    // On intermediate passes stay parked clear of the cube; on the final pass retract all the way in.
++    p.failRetractPulses = (pickSearchStepIdx < cfg::PICK_SEARCH_MAX_OFFSETS) ? pickSearchClearPos : -1;
++    picker.setParams(p);
++    picker.retryReach(armPos(), now);
++    lastPickMs      = now;
++    lastPickPrintMs = now;
++    lastPickPhase   = picker.phase();
++    closeAt         = 0;
++    armPwmNow       = 0;
++    reachYawActive  = false;
++    reachYawStop();
++    out.print(F("# pick: micro-search #"));
++    out.print(pickSearchStepIdx);
++    out.print(F(" reaching OUT from "));
++    out.print(armPos());
++    out.print(F(" to "));
++    out.print(pickSearchReachMax);
++    out.println(F(" pulses (keeping clean background baseline)"));
++    return true;
++}
++
+ void cancelPick(const __FlashStringHelper* why) {
+     if (!picker.active()) return;
++    pickSearchOn       = false;
++    pickSearchStepping = false;
+     picker.stop();
+     armOff();
+     reachYawActive = false;
+@@ -1792,6 +1868,8 @@
+     gripRun(0);
+     const float s = (now - pickStartMs) / 1000.0f;
+     if (picker.phase() == pick::Phase::Done) {
++        pickSearchOn       = false;
++        pickSearchStepping = false;
+         holding = true;
+         out.print(F("# PICKED a "));
+         out.print(colourName(picker.seen()));
+@@ -1815,6 +1893,27 @@
+         }
+         return;
+     }
++    if (pickSearchOn && picker.why() == pick::Why::NoCube && pickSearchStepIdx < cfg::PICK_SEARCH_MAX_OFFSETS) {
++        ++pickSearchStepIdx;
++        const float offCm   = (pickSearchStepIdx == 1) ? -cfg::PICK_SEARCH_STEP_CM : cfg::PICK_SEARCH_STEP_CM;
++        const float targetX = pickOriginX + offCm;
++        pickSearchStepping  = true;
++        out.print(F("# pick: micro-search #"));
++        out.print(pickSearchStepIdx);
++        out.print(F(": stepping "));
++        out.print(offCm > 0.0f ? F("+") : F(""));
++        out.print(offCm, 1);
++        out.print(F(" cm from initial stop (arm clear at "));
++        out.print(armPos());
++        out.println(F(" pulses)"));
++        beginStep(now, Step::LineUp, targetX);
++        out.println(F("# A,t,state,x cm,target cm,to go cm (+ = forward),PWM request (+ = forward)"));
++        printStepLine(now, stepPos(), 0);
++        if (!mover.active()) endStep(now, nullptr);
++        return;
++    }
++    pickSearchOn       = false;
++    pickSearchStepping = false;
+     out.print(F("# pick FAILED after "));
+     out.print(s, 1);
+     out.print(F(" s: "));
+@@ -1884,6 +1983,13 @@
+                     // The jaws stopped on the cube and squeezed it: count them where they touch it.
+                     if (gripShutMs > cfg::GRIP_TOUCH_CUBE_MS) gripShutMs = cfg::GRIP_TOUCH_CUBE_MS;
+                     out.println(F("# pick: jaws closed, arm IN"));
++                } else if (pickSearchOn && picker.why() == pick::Why::NoCube &&
++                           pickSearchStepIdx < cfg::PICK_SEARCH_MAX_OFFSETS) {
++                    out.print(F("# pick: no cube colour by "));
++                    out.print(pickSearchReachMax);
++                    out.print(F(" pulses -> pulling arm clear to "));
++                    out.print(pickSearchClearPos);
++                    out.println(F(" pulses for micro-search"));
+                 } else {
+                     out.print(F("# pick: "));
+                     out.print(pickWhy(picker.why()));
+--- a/include/config.h
++++ b/include/config.h
+@@ -329,6 +329,16 @@
+ constexpr int16_t  PICK_YAW_NUDGE_PWM   = 58;     // gentle spin PWM
+ constexpr uint16_t PICK_YAW_NUDGE_MS    = 30;     // short micro-nudge duration
+ constexpr uint16_t PICK_YAW_SETTLE_MS   = 150;    // pause after each pulse before checking IMU again
++// Colour-sensor micro-search fallback (when a tilted cube shifts the ultrasonic echo by a few cm):
++// If REACH finds no cube colour by ~3 cm past the ultrasonic distance, pull the arm back ~4 cm clear
++// of the cube, step the robot -2.5 cm then +2.5 cm along the line, and re-reach from there.
++// Measured 15 Dec logs: ultrasonic 16.6-19.4 cm -> colour sight at 867-994 pulses (~52 pulses/cm).
++constexpr float    PICK_PULSES_PER_US_CM    = 52.0f;
++constexpr int16_t  PICK_SEARCH_PAST_PULSES  = 40;     // stop ~0.7 cm past expected sight depth (before jaw tips touch/push the cube)
++constexpr int16_t  PICK_SEARCH_MIN_LIMIT    = 220;    // never stop initial reach shorter than this (~4 cm)
++constexpr int16_t  PICK_SEARCH_CLEAR_PULSES = 160;    // park arm ~3 cm short of expected depth before stepping wheels
++constexpr float    PICK_SEARCH_STEP_CM      = 2.5f;   // try -2.5 cm, then +2.5 cm (~8 cm capture window, no gaps)
++constexpr uint8_t  PICK_SEARCH_MAX_OFFSETS  = 2;
+ 
+ // ---------- Wheels desk test (hw_wheels) ----------
+ // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
+--- a/src/core/pick.h
++++ b/src/core/pick.h
+@@ -36,6 +36,8 @@
+     uint16_t closeMs     = 2700;   // jaws closing on the cube
+     long     inPulses    = 30;     // IN moves stop here: never into the inner end (0)
+     long     maxPulses   = 820;    // never farther out than this
++    long     reachMaxPulses = 0;   // if > 0 and < maxPulses, REACH fails NoCube here (EXTRA may still reach maxPulses)
++    long     failRetractPulses = -1; // if > inPulses, NoCube retracts only to this clear park position (for micro-search)
+     long     extraPulses = 168;    // after the cube is seen
+     long     lookFromPulses = 60;  // colour readings closer in than this are ignored
+     uint8_t  movedPulses = 2;      // moved at least this much: still moving
+@@ -72,6 +74,22 @@
+         enter(Phase::Prep, now);
+     }
+ 
++    // Resumes directly in REACH from a parked arm position (jaws already open) for a micro-search retry.
++    void retryReach(long pos, uint32_t now) {
++        why_      = Why::None;
++        seen_     = colorid::Colour::None;
++        first_    = colorid::Colour::None;
++        seenAt_   = 0;
++        target_   = 0;
++        endAt_    = 0;
++        glimpses_ = 0;
++        short_    = false;
++        openMs_   = 0;
++        pos_      = pos;
++        lastPos_  = pos;
++        enter(Phase::Reach, now);
++    }
++
+     // Stops everything at once (a key). The arm stays where it is.
+     void stop() {
+         if (!active()) return;
+@@ -145,6 +163,12 @@
+     }
+ 
+     bool armOutside() const { return pos_ > p_.inPulses; }   // farther out than where IN moves stop
++    long reachLimit() const {
++        return (p_.reachMaxPulses > 0 && p_.reachMaxPulses < p_.maxPulses) ? p_.reachMaxPulses : p_.maxPulses;
++    }
++    long retractTarget() const {
++        return (why_ == Why::NoCube && p_.failRetractPulses > p_.inPulses) ? p_.failRetractPulses : p_.inPulses;
++    }
+ 
+     void step(uint32_t now) {
+         const uint32_t inPhase = now - phaseMs_;
+@@ -164,7 +188,7 @@
+                 }
+                 break;
+             case Phase::Reach:
+-                if (pos_ >= p_.maxPulses)          fail(Why::NoCube, now);
++                if (pos_ >= reachLimit())          fail(Why::NoCube, now);
+                 else if (still >= p_.stuckMs)      fail(Why::Stuck, now);
+                 else if (inPhase >= p_.phaseMaxMs) fail(Why::Timeout, now);
+                 break;
+@@ -183,7 +207,7 @@
+                 if (inPhase >= p_.closeMs) enter(Phase::Retract, now);
+                 break;
+             case Phase::Retract:
+-                if (!armOutside() || still >= p_.stuckMs) {   // in (or stuck: never push harder)
++                if (pos_ <= retractTarget() || still >= p_.stuckMs) {   // in (or stuck: never push harder)
+                     finish();
+                 } else if (inPhase >= p_.phaseMaxMs) {
+                     if (why_ == Why::None) why_ = Why::Timeout;
+@@ -205,7 +229,7 @@
+             case Phase::Reach:
+             case Phase::Extra:   o.arm  = p_.reachPwm; break;
+             case Phase::Close:   o.grip = p_.gripPwm;  break;
+-            case Phase::Retract: o.arm  = armOutside() ? -p_.inPwm : 0; break;
++            case Phase::Retract: o.arm  = pos_ > retractTarget() ? -p_.inPwm : 0; break;
+             default:             break;
+         }
+         return o;
+--- a/test/test_pick/test_main.cpp
++++ b/test/test_pick/test_main.cpp
+@@ -223,6 +223,42 @@
+     TEST_ASSERT_EQUAL(0, o.grip);
+ }
+ 
++// Micro-search helper: REACH stops early at reachMaxPulses, parks at failRetractPulses clear of the
++// cube, then retryReach() resumes directly in REACH and retracts all the way in once the cube is grabbed.
++void test_micro_search_park_and_retry() {
++    Picker p = makePicker();
++    Params q = p.params();
++    q.reachMaxPulses    = 600;
++    q.failRetractPulses = 350;
++    p.setParams(q);
++
++    Sim s;
++    s.cubeFrom   = 100000;   // miss on pass 0
++    s.jawsShutMs = 0;
++    TEST_ASSERT_TRUE(s.run(p) == Phase::Failed);
++    TEST_ASSERT_TRUE(p.why() == Why::NoCube);
++    TEST_ASSERT_TRUE(s.maxOut <= 605);
++    TEST_ASSERT_TRUE(p.endAt() >= 347 && p.endAt() <= 355);
++
++    // Now the robot stepped onto the cube: retry directly from the parked arm position.
++    s.cubeFrom = 500;
++    p.retryReach(static_cast<long>(s.pos), s.now);
++    TEST_ASSERT_TRUE(p.phase() == Phase::Reach);
++    s.last = Out{};
++    const uint32_t end = s.now + 60000;
++    while (p.active() && s.now < end) {
++        s.now += 10;
++        s.pos += s.last.arm * 0.015f;
++        if (p.wantsColour() && s.now % 200 == 0) {
++            p.colour(static_cast<long>(s.pos) >= s.cubeFrom ? s.cube : Colour::None, s.now);
++        }
++        s.last = p.update(static_cast<long>(s.pos), s.now);
++    }
++    TEST_ASSERT_TRUE(p.phase() == Phase::Done);
++    TEST_ASSERT_TRUE(p.seen() == Colour::Blue);
++    TEST_ASSERT_TRUE(p.endAt() <= p.params().inPulses);
++}
++
+ int main() {
+     UNITY_BEGIN();
+     RUN_TEST(test_picks_a_cube);
+@@ -237,5 +273,6 @@
+     RUN_TEST(test_opens_only_by_the_count);
+     RUN_TEST(test_stuck_coming_in);
+     RUN_TEST(test_stop);
++    RUN_TEST(test_micro_search_park_and_retry);
+     return UNITY_END();
+ }

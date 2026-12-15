@@ -1,0 +1,30 @@
+# Every pick in the hw_robot logs of 14 and 15 Dec 2026 (logs/device-monitor-<log>.log). us_cm = ultrasonic distance; pulses from the arm's inner end.
+# retries = 2.5 cm retry-search steps (only from log 261215-131531 on; removed afterwards, see docs/work_log.md).
+log,cube_stop,us_cm,jaws_behind_us_cm,colour,seen_pulses,closed_pulses,retries,result,time_s
+261214-122508,1,12.5,8.0,,,,0,failed: no cube colour,8.0
+261214-174042,1,19.3,8.0,BLUE,1165,1333,0,picked,15.5
+261215-110251,1,7.1,8.0,,,,0,failed: no cube colour,12.1
+261215-110251,2,20.1,8.0,,,,0,stopped (STOP command) at 1023,
+261215-110251,3,20.0,8.0,,,,0,stopped (STOP command) at 933,
+261215-110251,4,13.9,8.0,,,,0,stopped (STOP command) at 978,
+261215-111203,1,14.1,8.0,BLUE,749,917,0,picked,10.9
+261215-111203,2,19.4,8.0,,,,0,stopped (STOP command) at 1280,
+261215-111203,3,16.4,8.0,RED,822,991,0,stopped (STOP command) at 993,
+261215-111203,4,18.6,8.0,BLUE,1209,1282,0,picked,16.6
+261215-120702,1,17.9,8.0,,,,0,stopped (STOP command) at 787,
+261215-120702,2,18.3,8.0,,,,0,stopped (STOP command) at 772,
+261215-121103,1,17.9,8.0,,,,0,stopped (STOP command) at 564,
+261215-121833,1,18.4,8.0,,,,0,stopped (STOP command) at 82,
+261215-121833,2,19.9,8.0,,,,0,stopped (arm at its inner limit) at 20,
+261215-121833,3,19.0,8.0,,,,0,stopped (arm at its OUT limit) at 1290,
+261215-123705,1,20.0,8.0,,,,0,stopped (STOP command) at 824,
+261215-124309,1,19.5,8.0,,,,0,stopped (STOP command) at 1182,
+261215-124812,1,19.4,4.0,BLUE,994,1164,0,picked,16.6
+261215-124812,2,15.9,4.0,,,,0,stopped (STOP command) at 1016,
+261215-125948,1,19.7,6.0,,,,0,stopped (STOP command) at 739,
+261215-125948,2,17.0,6.0,BLUE,867,1036,0,picked,15.2
+261215-125948,3,16.6,6.0,BLUE,939,1107,0,picked,16.7
+261215-131531,1,16.5,6.0,,,,0,stopped (STOP command) at 0,
+261215-131531,2,14.4,6.0,,,,2,failed: no cube colour,19.7
+261215-131531,3,17.5,6.0,,,,1,stopped (STOP command) at 862,
+261215-132543,1,20.4,6.0,,,,2,failed: no cube colour,18.3
