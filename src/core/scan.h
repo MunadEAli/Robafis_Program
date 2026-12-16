@@ -31,7 +31,9 @@
 //     cubeMax(d) = cubeMaxCm + cubeGrowPerCm x (d - cubeRefCm)     11.0 cm at 12 cm, 11.8 at 20 cm
 // Kinds, checked in this order:
 //
-//        width < noiseMaxCm         NOISE     a stray echo or two, not an object: ignore
+//        width < noiseMaxCm,        NOISE     a stray echo or two, not an object: ignore. 15 Dec: real cubes gave
+//        and fewer than solidHits             3-4 good echoes in a row over only 2.5-4.0 cm and were ignored, so
+//        readings within coreBandCm           a short object counts when enough echoes agree
 //        width >= robotMinCm        ROBOT     the other robot (or anything that big), at any distance
 //        dist > cubeMaxDistCm       FAR       farther than any cube in a deposit: never a cube
 //        core <= cubeMax(dist)      CUBE
@@ -61,6 +63,7 @@ struct Params {
     float   coreBandCm    = 3.0f;    // core width: readings up to this much beyond the distance
     float   centerBandCm  = 2.0f;    // object centre: tighter band so grazing edges don't shift it
     float   noiseMaxCm    = 4.0f;    // width seen below this: NOISE
+    uint8_t solidHits     = 3;       // ...unless this many readings agree (within coreBandCm)
     float   cubeMaxCm     = 11.0f;   // core width up to this at cubeRefCm: CUBE
     float   cubeRefCm     = 12.0f;   // distance where cubeMaxCm applies
     float   cubeGrowPerCm = 0.10f;   // the cube limit grows this much per cm farther (shrinks nearer)
@@ -227,8 +230,10 @@ private:
         // Core: first and last kept reading within coreBandCm of the distance.
         const float lim = obj_.dist + p_.coreBandCm;
         int16_t a = -1, b = -1;
+        uint8_t agree = 0;
         for (uint8_t i = 0; i < nKept_; ++i) {
             if (keptCm_[i] <= lim) {
+                ++agree;
                 if (a < 0) a = i;
                 b = i;
             }
@@ -270,7 +275,7 @@ private:
                 }
             }
         }
-        if (obj_.width < p_.noiseMaxCm)                 obj_.kind = Kind::Noise;
+        if (obj_.width < p_.noiseMaxCm && agree < p_.solidHits)           obj_.kind = Kind::Noise;
         else if (obj_.width >= p_.robotMinCm)           obj_.kind = Kind::Robot;
         else if (obj_.dist > p_.cubeMaxDistCm)          obj_.kind = Kind::Far;
         else if (obj_.core <= cubeMaxAt(p_, obj_.dist)) obj_.kind = Kind::Cube;

@@ -180,6 +180,17 @@ public:
         for (uint8_t i = 0; i < PLACES; ++i) msIn_[i] = 0;
     }
 
+    // Begins following at once, without the search: the robot is on that edge of the stripe, or just
+    // beside it on the white side.
+    void startOn(uint32_t now, Edge edge, float headingDeg = 0.0f) {
+        start(now, 0, 0, headingDeg);
+        edge_         = edge;
+        phase_        = Phase::Follow;
+        place_        = Place::OnEdge;
+        lastRecovery_ = now;
+        headingStart_ = headingDeg;
+    }
+
     // A stop from outside (key, phone, HMI).
     void stop(uint32_t now) {
         if (phase_ == Phase::Follow) account(now);

@@ -275,6 +275,20 @@ void test_short_burst_is_noise() {
     TEST_ASSERT_TRUE(f.last.kind == Kind::Noise);
 }
 
+// Auto-test runs of 15 Dec (log 261215-174455): the cube was there and gave 3-4 good echoes, but looked only
+// 2.5-4.0 cm wide and was ignored.
+void test_cube_with_few_echoes_is_a_cube() {
+    const float runs[3][6] = {{13.5f, 12.7f, 13.9f, 15.5f, 0, 0}, {14.0f, 13.2f, 12.3f, 14.6f, 0, 0}, {14.8f, 13.1f, 13.1f, 0, 0, 0}};
+    for (uint8_t r = 0; r < 3; ++r) {
+        Scanner s;
+        bool ended = false;
+        for (uint8_t i = 0; i < 8 && !ended; ++i) ended = s.update(17.4f + 1.25f * i, i < 6 ? runs[r][i] : 0.0f);
+        TEST_ASSERT_TRUE(ended);
+        TEST_ASSERT_TRUE(s.object().width < 4.0f);
+        TEST_ASSERT_TRUE(s.object().kind == Kind::Cube);
+    }
+}
+
 void test_readings_out_of_range_do_not_count() {
     Feed f;
     const float out[] = {40.0f, 48.0f, 30.0f, 2.0f, 1.5f, 26.0f, 0, 60.0f};
@@ -392,6 +406,7 @@ int main() {
     RUN_TEST(test_two_strays_one_gap_apart_are_noise);
     RUN_TEST(test_single_stray_echo_is_not_an_object);
     RUN_TEST(test_short_burst_is_noise);
+    RUN_TEST(test_cube_with_few_echoes_is_a_cube);
     RUN_TEST(test_readings_out_of_range_do_not_count);
     RUN_TEST(test_dropouts_inside_do_not_split_it);
     RUN_TEST(test_ends_only_after_three_misses);

@@ -559,8 +559,21 @@ void test_turn_ignores_early_black_and_verifies_after_coast() {
     auto overshoot = turn;
     turn.update(1600, -n - 5, n + 5, BW);
     TEST_ASSERT_TRUE(turn.state() == LineTurn::State::Aligned);
-    overshoot.update(1600, -n - 20, n + 20, WW);
-    TEST_ASSERT_TRUE(overshoot.state() == LineTurn::State::Missed);
+    // Rolled past the stripe: turns slowly back (it was a left turn, so to the right) until it has it.
+    overshoot.update(1600, -n - 10, n + 10, WW);
+    TEST_ASSERT_TRUE(overshoot.state() == LineTurn::State::Back);
+    auto lost = overshoot;
+    auto w = overshoot.update(1605, -n - 10, n + 10, WW);
+    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);
+    overshoot.update(1700, -n - 2, n + 2, BW);
+    TEST_ASSERT_EQUAL_INT16(0, overshoot.update(1705, -n - 2, n + 2, BW).left);
+    overshoot.update(2000, -n, n, BW);
+    TEST_ASSERT_TRUE(overshoot.state() == LineTurn::State::Aligned);
+    TEST_ASSERT_EQUAL_UINT8(1, overshoot.backs());
+    // Not there either: gives up.
+    lost.update(1700, -n, n, WW);
+    TEST_ASSERT_EQUAL_INT16(0, lost.update(1600 + cfg::LINE_TURN_BACK_MS, -n + 8, n - 8, WW).left);
+    TEST_ASSERT_TRUE(lost.state() == LineTurn::State::Missed);
 }
 
 void test_turn_missing_line_and_stuck_sensor() {
@@ -602,7 +615,7 @@ void test_gyro_turn_requires_valid_angle_and_stripe() {
     auto stale = t, missed = t;
     TEST_ASSERT_EQUAL_INT16(0, stale.update(1210, -332, 332, WW, 242, false).right);
     TEST_ASSERT_TRUE(stale.state() == LineTurn::State::Fault);
-    missed.update(1500, -410, 410, WW, 286, true);
+    missed.update(1500, -410, 410, WW, 296, true);
     TEST_ASSERT_TRUE(missed.state() == LineTurn::State::Missed);
     t.update(1400, -380, 380, BW, 268, true);
     TEST_ASSERT_EQUAL_INT16(0, t.update(1405, -381, 381, BW, 269, true).right);

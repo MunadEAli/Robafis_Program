@@ -70,6 +70,8 @@ constexpr uint8_t  SCAN_END_MISSES       = 3;      // plan: and ends after 3 mis
 constexpr float    SCAN_CORE_BAND_CM     = 3.0f;   // core width: readings at most 3 cm beyond the distance
 constexpr float    SCAN_CENTER_BAND_CM   = 2.0f;   // cube centre: tighter band so grazing cone edges don't shift stop x
 constexpr float    SCAN_NOISE_MAX_CM     = 4.0f;   // width seen below this: stray echoes (cube: 6-9)
+constexpr uint8_t  SCAN_SOLID_HITS       = 3;      // ...unless this many echoes agree within the core band (15 Dec: cubes
+                                                   //    with 3-4 echoes over 2.5-4.0 cm were ignored)
 constexpr float    SCAN_CUBE_MAX_CM      = 11.0f;  // core width up to this at 12 cm: CUBE (cube 8.5; box 13.8)
 constexpr float    SCAN_CUBE_REF_CM      = 12.0f;  // the distance SCAN_CUBE_MAX_CM is for
 constexpr float    SCAN_CUBE_GROW_PER_CM = 0.10f;  // cube limit +0.10 cm per cm farther: 11.8 cm at 20 cm
@@ -471,18 +473,53 @@ constexpr float    LINE_RATE_GAIN       = 0.8f;    // PWM per deg/s while cruisi
 constexpr int16_t  LINE_RATE_LIMIT      = 4;       // max gyro damping adjustment per wheel
 constexpr uint16_t LINE_GYRO_GAP_MS     = 60;      // max age of a valid IMU sample
 constexpr float    LINE_TURN_SLOW_DEG   = 135.0f;  // slow down spin past this gyro angle
-constexpr bool     LINE_TURN_LEFT       = false;   // right (15 Dec): the ~19 cm front and the gripper swing over our own
-                                                   // colony instead of over the deposits
+// Which way to turn (AlHaitham, 15 Dec): the ball side always swings over the pick-up side. Gripper facing the
+// pick-up areas: LEFT; gripper facing our colony: RIGHT. (false = the other way round.)
+constexpr bool     LINE_TURN_OVER_PICKUP = true;
 // Earliest angle at which the stripe is accepted. The robot's middle rides ~0.8 cm beside the stripe, so a
 // right turn should meet it at ~170 deg (a left one at ~190). Before that the eyes may cross our zones'
 // borders, at ~55-125 deg.
 constexpr float    LINE_TURN_MIN_DEG    = 150.0f;
-constexpr float    LINE_TURN_MAX_DEG    = 195.0f;  // stop if stripe not found by this gyro angle
+constexpr float    LINE_TURN_MAX_DEG    = 205.0f;  // stop if stripe not found by this gyro angle
 constexpr uint16_t LINE_TURN_SETTLE_MS  = 250;     // brake before spin, and verify stripe after stopping
 constexpr uint16_t LINE_TURN_TIMEOUT_MS = 3500;
+// Rolled past the stripe after the cut: turn slowly back onto it (then the other way, if that went past too).
+constexpr uint8_t  LINE_TURN_BACKS      = 2;
+constexpr uint16_t LINE_TURN_BACK_MS    = 1000;    // each at most this long...
+constexpr float    LINE_TURN_BACK_DEG   = 12.0f;   // ...and this far
 constexpr int32_t  LINE_TURN_SLOW       = static_cast<int32_t>(130 * SPIN_PULSES_PER_DEG);
 constexpr int32_t  LINE_TURN_MIN        = static_cast<int32_t>(150 * SPIN_PULSES_PER_DEG);
 constexpr int32_t  LINE_TURN_LIMIT      = static_cast<int32_t>(215 * SPIN_PULSES_PER_DEG);
+
+// ---------- Start move: drive to the line, quarter circle to the right onto it (line_join.h, hw_robot D) ----------
+// Put down facing the line, the line sensors ~15.5 cm before it (13-18 is fine). The zones' borders are
+// ~10 cm before the line, so black counts only after JOIN_MIN_CM.
+constexpr int16_t  JOIN_PWM          = 110;      // middle of the robot; ~19 cm/s
+constexpr float    JOIN_MIN_CM       = 10.0f;
+constexpr float    JOIN_MAX_CM       = 24.0f;    // no line by then: stop
+constexpr float    JOIN_RADIUS_CM    = 12.8f;    // sensors 12 cm ahead of the axle + ~0.8: the axle rides beside the stripe
+constexpr float    JOIN_EDGE_DEG     = 75.0f;    // from this turn on, the left eye on black = our stripe
+constexpr float    JOIN_EDGE_IN_DEG  = 1.5f;     // then point this much farther: the stripe is ~4 deg wide
+constexpr float    JOIN_ROLL_S       = 0.1f;     // it rolls on by turn rate x this once the turn stops
+constexpr uint8_t  JOIN_RATE_MS      = 20;       // turn rate measured over this
+constexpr float    JOIN_STILL_DPS    = 15.0f;    // turning slower than this = settled
+constexpr float    JOIN_LOOK_DEG     = 12.0f;    // stripe not seen after the turn: turn on slowly, to 90 + this at most
+constexpr uint16_t JOIN_LOOK_MAX_MS  = 1500;
+constexpr uint16_t JOIN_SETTLE_MIN_MS = 150;     // stands still this long after turning...
+constexpr uint16_t JOIN_SETTLE_MAX_MS = 600;     // ...or this long if the gyro never reads still
+constexpr float    JOIN_KP           = 3.0f;     // PWM per deg off the wanted heading
+constexpr float    JOIN_KP_LIMIT     = 30.0f;
+constexpr uint16_t JOIN_STUCK_MS     = 800;      // not 1 cm by then: not moving
+constexpr uint16_t JOIN_ARC_MAX_MS   = 3500;
+constexpr float    JOIN_BACK_CM      = 10.0f;    // D: backs up this far from where the turn ended (wheel encoders)
+constexpr int16_t  JOIN_BACK_PWM     = 90;       // ~16 cm/s
+constexpr float    JOIN_BACK_SLOW_PWM = 50.0f;   // starts and ends at this
+constexpr float    JOIN_BACK_PWM_PER_MS = 0.2f;  // speeds up: 50 -> 90 in 0.2 s
+constexpr float    JOIN_BACK_PWM_PER_CM = 20.0f; // slows down over the last 2 cm
+constexpr float    JOIN_BACK_STOP_CM = 0.2f;     // stops the wheels this much before the end
+constexpr float    JOIN_AXLE_CM      = 12.1f;    // T: from the line seen to the axle on it (15 Dec: 11.3 was ~0.8 short)
+constexpr float    JOIN_ROLL_CM      = 0.4f;     // T: rolls on this far once the wheels stop (measured 15 Dec)
+constexpr uint16_t JOIN_STAND_MS     = 250;      // stands still this long before going the other way
 
 // ---------- Timing ----------
 constexpr uint16_t CONTROL_PERIOD_MS = 10;    // main control loop, 100 Hz
@@ -507,6 +544,7 @@ constexpr float TURN_SPOT_X[2]  = {47.5f, 82.5f};
 // Habitat drop: arm pulses from fully retracted that put a held cube inside the Habitat zone
 // (robot on the colony line, heading back towards x = 0, arm side facing the zones).
 constexpr int16_t PLACE_ARM_PULSES            = 746;
+constexpr uint16_t PLACE_SETTLE_MS            = 300;   // arm stopped this long before the jaws open
 // Start pose: robot facing the colony line, centred between the Observation (x = 20) and
 // Habitat (x = 42.5) zone centres, with the line ~15-16 cm ahead of the robot.
 // PROVISIONAL (AlHaitham, 15 Dec): we are free to choose the start; the plan said x = 47.5, now 31.25,
@@ -514,6 +552,18 @@ constexpr int16_t PLACE_ARM_PULSES            = 746;
 constexpr float   AUTOTEST_START_X_CM         = 31.25f;
 constexpr float   AUTOTEST_START_LINE_GAP_CM  = 15.5f;
 constexpr float   LINE_EYES_AHEAD_OF_AXLE_CM  = 12.0f;   // measured 8 Dec (Munad)
+// The whole auto-test (src/core/autotest.h, hw_robot A). x = the middle of the axle.
+constexpr float   GRIP_AHEAD_OF_AXLE_CM       = 8.25f;   // jaws' middle, measured 8-8.5 (AlHaitham, 15 Dec)
+constexpr float   US_AHEAD_OF_AXLE_CM         = GRIP_AHEAD_OF_AXLE_CM + GRIP_BEHIND_US_CM;
+constexpr float   AUTOTEST_PLACE_X_CM         = ZONE_X[1] + GRIP_AHEAD_OF_AXLE_CM;   // heading -x: jaws at Habitat's middle
+constexpr float   AUTOTEST_MAX_X_CM           = 104.0f;  // no cube by then: stop (the front is at 123 of 130)
+constexpr float   AUTOTEST_X_MARGIN_CM        = 4.0f;    // a cube seen this far outside a pick-up area still counts
+constexpr float   AUTOTEST_ZONE_STOP_CM       = 1.0f;    // stops following this much before the place
+constexpr uint8_t AUTOTEST_PWM                = 120;     // following speed (140 = keys): an ultrasonic reading every 1.1 cm, not 1.3
+constexpr uint8_t AUTOTEST_PICK_TRIES         = 2;       // picks without a cube before giving up
+constexpr long    AUTOTEST_ARM_IN_PULSES      = 150;     // arm farther out than this: never drive on with it
+constexpr uint32_t AUTOTEST_LIMIT_MS          = 120000;  // rule: under 2 minutes (reported, it does not stop)
+constexpr uint16_t IMU_RETRY_MS               = 250;     // the IMU stopped answering: try again this often
 constexpr float FENCE_MARGIN_CM = 3.0f;       // allowed x range: [R + 3, 130 - R - 3]
 
 }  // namespace cfg
