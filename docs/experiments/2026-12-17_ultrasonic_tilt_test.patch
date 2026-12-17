@@ -1,0 +1,559 @@
+diff --git a/docs/ultrasonic_tilt_test.md b/docs/ultrasonic_tilt_test.md
+new file mode 100644
+index 0000000..cdb8bb0
+--- /dev/null
++++ b/docs/ultrasonic_tilt_test.md
+@@ -0,0 +1,84 @@
++# Ultrasonic test: straight or tilted cube?
++
++**Questions**
++1. Can the robot tell from one pass that a cube is tilted?
++2. How far off does it put the cube's middle when the cube is tilted? (A wrong middle means a wrong line-up.)
++
++**Idea.** The sensor gives only a distance. A flat face works like a mirror for sound: a tilted one sends the echo
++back when the sensor is off to one side. The expected shift, with $d$ the distance and $\theta$ the tilt, is
++
++$$
++\Delta x \approx d \,\tan\theta
++$$
++
++That is about 2 cm for 10° at 12 cm. The real shift should be smaller, as the beam is wide. This is what the test measures.
++
++## Set up
++1. Upload `hw_robot` (`pio run -e hw_robot -t upload`). Close the serial monitor and disconnect the HMI page.
++2. Arm in, jaws closed: the robot takes both as true when it starts.
++3. Put the robot **on the line**, pointing along it, with 40 cm of straight line ahead. Its **left line eye (gripper side) is on the
++   black**, the right one on white. Mark where its wheels stand, to put it back.
++4. Tape a sheet of paper on the **left** of the robot. Draw a line parallel to the black line, **10 cm** sideways from the
++   sensor's front. On it, mark two corners: **A at 12 cm** and **B at 15 cm** ahead of the point between the sensor's two eyes.
++   The straight cube has its near face on A-B.
++5. The cube turns round a corner, so its nearest point is always at 10 cm. **+ angles** (anticlockwise seen from above): corner
++   on A, the B side swings away from the robot. **- angles** (clockwise): corner on B, the A side swings away. Draw lines at 5,
++   10, 20, 30 and 45 deg from A and from B. Turn the cube to 45 deg and push the robot past by hand once: the gripper must not touch it.
++6. Nothing else within 40 cm on that side.
++
++The cube's middle moves when it turns round a corner. The script takes that into account ($\theta$ = size of the tilt):
++
++$$
++x_{\text{middle}} = 13.5 \mp 1.5\,(1 - \cos\theta + \sin\theta)
++\qquad
++y_{\text{middle}} = 10 + 1.5\,(\cos\theta + \sin\theta)
++$$
++
++$x$ is ahead of the start, with $-$ for + angles and $+$ for - angles; $y$ is sideways from the sensor. At 30 deg the middle is 0.95 cm
++nearer the start (or farther) and 12.0 cm sideways.
++
++## Record
++From the project folder:
++
++```
++~/.platformio/penv/Scripts/python.exe tools/us_tilt_test.py record COM5
++```
++
++For each angle: put the cube's corner on A (or B), its near face along the line, type the angle, Enter. The robot drives 27 cm forward and
++back 4 times (first 4 passes slow, last 4 at auto-test speed), about 20 s. Check that it is still on its marks. Ctrl+C stops it.
++
++| Set | Distance to the nearest point | Angles | Order |
++| --- | --- | --- | --- |
++| 1, the main one | 10 cm | 0, 5, -5, 10, -10, 20, -20, 30, -30, 45, then 0 again | as listed |
++| 2, if there is time | 15 cm | 0, 10, 20, 30 | as listed |
++| 3, the check | 10 cm | 0, 5, -5, 20, -20, 30, in a new recording | mixed |
++
++- \+ means the cube is turned anticlockwise, seen from above.
++- A square cube looks the same every 90°, so 45° is the largest tilt there is.
++- Wrong reading? Type `u`: it removes the last saved angle. Then repeat it.
++- Forward the robot follows the line as in a real run. Backward the gyro keeps the line's direction: the line eyes are in front of the
++  wheels, so steering by them in reverse would swing more and more. After each angle the script shows how far the heading went from
++  the line's direction: more than 4°, repeat it.
++- Taking 0° twice shows how much the result changes by itself.
++- For another distance, type `d`, and move A and B sideways too. They stay 12 and 15 cm ahead.
++
++## Read the result
++The comparison is printed at the end of a recording, and again with `analyse <file>`. One line per angle:
++number of echoes, width, gaps (share of missed echoes), nearest distance, middle (cm off from where the cube really is)
++and slope (cm of distance per cm driven).
++
++Then compare the first recording with the check:
++
++```
++python tools/us_tilt_test.py check tests/results/<set 1>.csv tests/results/<set 3>.csv
++```
++
++| Result at auto-test speed (PWM 120) | Decision |
++| --- | --- |
++| A number gets 90 % or more right in the check, for straight and for tilted | use it on the robot |
++| Only at the slow speed (PWM 80) | the search would have to slow down near a cube |
++| No number does, but `middle` moves steadily with the angle | don't sort cubes, but try correcting the middle with the slope |
++| Neither | not possible with this sensor in one pass: leave it |
++
++**Limits.** A cube near 45° may send no echo at all: that looks like
++no cube, not like a tilted one.
+diff --git a/include/config.h b/include/config.h
+index 7d0d081..3350ffe 100644
+--- a/include/config.h
++++ b/include/config.h
+@@ -394,6 +394,22 @@ constexpr float    SIDE_HALF_CUBE_CM            = 1.5f;
+ constexpr float    SIDE_GRAB_SHORT_CM           = 1.7f;   // jaws' middle this much before the cube's: the pick that works (17 Dec:
+                                                           // heard at 10.4 cm, jaws closed at 727 pulses)
+ 
++// ---------- Ultrasonic test: straight or tilted cube (hw_robot key Q, docs/ultrasonic_tilt_test.md) ----------
++constexpr float    FP_LENGTH_CM        = 27.0f;  // one pass; the cube's middle is 13.5 cm ahead of the ultrasonic at the start
++constexpr uint8_t  FP_PASSES           = 8;      // forward, back, forward...
++constexpr uint8_t  FP_SLOW_PASSES      = 4;      // the first ones at FP_SLOW_PWM, the rest at AUTOTEST_PWM
++constexpr uint8_t  FP_SLOW_PWM         = 80;
++constexpr uint16_t FP_REST_MS          = 500;    // standing still between two passes
++constexpr uint16_t FP_PASS_MAX_MS      = 4000;   // a pass takes 1-2 s: longer = the robot is stuck
++
++// Forward passes follow the line. Backward ones keep the line's direction with the gyro: the eyes are 12 cm
++// ahead of the wheels, so in reverse they trail, and steering by them would swing more and more. With equal
++// wheel speeds only, the robot turned by up to 4.5 deg in one pass (17 Dec).
++constexpr float    FP_LINE_DIR_FROM_CM = 8.0f;   // the line's direction = the mean heading of a forward pass from here on
++constexpr float    FP_HEADING_KP       = 4.0f;   // PWM per deg off the line's direction
++constexpr float    FP_HEADING_LIMIT    = 25.0f;  // largest correction, PWM
++constexpr uint16_t FP_STEER_MS         = 20;
++
+ // ---------- Wheels desk test (hw_wheels) ----------
+ // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
+ constexpr uint16_t WHEELS_MAX_RUN_MS   = 10000;
+diff --git a/src/hwtest/robot.cpp b/src/hwtest/robot.cpp
+index fae3ffd..1a72aa8 100644
+--- a/src/hwtest/robot.cpp
++++ b/src/hwtest/robot.cpp
+@@ -174,7 +174,9 @@ linefollow::LineJoin joiner;
+ autotest::AutoTest autoTest;                           // the whole auto-test (A)
+ bool     turnRequested     = false;
+ bool     facingPickup      = true;                     // the gripper faces the pick-up areas (false: our colony)
+-void cancelTurn() {                                    // the 180-deg turn, and the start move
++bool     fpOn              = false;                    // the ultrasonic test passes (Q)
++void cancelTurn() {                                    // the 180-deg turn, the start move and Q
++    fpOn = false;
+     turnRequested = false;
+     lineTurn.cancel();
+     joiner.cancel();
+@@ -2571,6 +2573,7 @@ const __FlashStringHelper* autoProblem(uint32_t now) {
+     if (hmi.state() == mission::State::Estop || hmi.state() == mission::State::WaitResume ||
+         hmi.state() == mission::State::Recovery)      return F("stopped by the HMI: RESUME first");
+     if (autoTest.active())                            return F("already running");
++    if (fpOn)                                         return F("the ultrasonic test is running");
+     if (armBusy())                                    return F("the arm is moving");
+     if (running || gripPwmNow != 0)                    return F("the arm or gripper is still moving");
+     if (biasLeft > 0)                                 return F("gyro still calibrating (2 s)");
+@@ -2731,6 +2734,7 @@ void printHelp() {
+     out.print(F("# H place the held cube NOW, from here: arm out "));
+     out.print(cfg::PLACE_ARM_PULSES);
+     out.println(F(" pulses (Habitat), jaws open, arm in, jaws close"));
++    out.println(F("# Q ultrasonic test: on the line, 8 passes of 27 cm in front of a cube (docs/ultrasonic_tilt_test.md)"));
+     out.println(F("# D start move: facing the line, ~15 cm before it: drive to it, right onto it, back up, then follow"));
+     out.println(F("# T start move, other way: drive until the axle is on the line, turn right on the spot, then follow"));
+     out.println(F("# F gripper faces the pick-up areas (G turns left) / our colony (G turns right); pick-up at start-up"));
+@@ -2786,6 +2790,132 @@ void printSpeed(uint32_t now) {
+     desk::endReply(now);
+ }
+ 
++// ---------- Ultrasonic test: the same cube passed several times along the line (Q) ----------
++// Q,pass,F or B,pwm,x cm from the start,echo cm (0 = none),heading deg. tools/us_tilt_test.py reads these.
++uint8_t  fpPass = 0;
++bool     fpMoving = false;
++uint32_t fpSinceMs = 0, fpPingMs = 0, fpSteerMs = 0;
++float    fpX0 = 0.0f;
++float    fpDirSum = 0.0f;      // headings of the last forward pass: their mean is the line's direction
++uint16_t fpDirCount = 0;
++linefollow::Follower fpFollower;
++
++void startFp(uint32_t now) {
++    stopEverything(now, F("ultrasonic test"));
++    fpOn      = true;
++    fpMoving  = false;
++    fpPass    = 0;
++    fpSinceMs = now;
++    fpX0      = travelledCm();
++    out.println(F("# Q: ultrasonic test, 27 cm along the line and back, 4 times. s or space stops"));
++}
++
++void fpRest(uint32_t now) {
++    stopSpeedCtl();
++    pwm[0] = pwm[1] = 0;
++    applyPwm();
++    fpMoving  = false;
++    fpSinceMs = now;
++}
++
++int16_t fpSpeed() { return fpPass < cfg::FP_SLOW_PASSES ? cfg::FP_SLOW_PWM : cfg::AUTOTEST_PWM; }
++
++void fpStop(uint32_t now, const __FlashStringHelper* why) {
++    fpRest(now);
++    fpOn = false;
++    out.print(F("# Q stopped: "));
++    out.println(why);
++}
++
++void fpBeginPass(uint32_t now) {
++    fpMoving  = true;
++    fpSinceMs = now;
++    fpPingMs  = now - cfg::SCAN_PERIOD_MS;
++    fpSteerMs = now - cfg::FP_STEER_MS;
++    if (fpPass % 2 != 0) return;
++    gyroRun = true;                       // checked by updateFp
++    linefollow::Params p = followParams();
++    p.basePwm = fpSpeed();
++    damper.reset();
++    fpFollower.setParams(p);
++    fpFollower.startOn(now, linefollow::Edge::LineUnderLeftEye, headingDeg);
++    fpDirSum   = 0.0f;
++    fpDirCount = 0;
++}
++
++// Forward: the line following of a real run. Backward: the line's direction, with the gyro.
++// Returns false when the line is lost.
++bool fpSteer(uint32_t now, float x) {
++    if (fpPass % 2 == 0) {
++        if (now - fpSteerMs < cfg::FOLLOW_PERIOD_MS) return true;
++        fpSteerMs = now;
++        linefollow::Wheels w = fpFollower.update(now, readEyes(), readPulses(0), readPulses(1), headingDeg);
++        if (!fpFollower.active()) return false;
++        w = damper.apply(w, fpFollower, fpFollower.followMs());
++        driveWheels(w.left * cfg::FOLLOW_DIRECTION, w.right * cfg::FOLLOW_DIRECTION, now);
++        if (x >= cfg::FP_LINE_DIR_FROM_CM) {
++            fpDirSum += headingDeg;
++            ++fpDirCount;
++        }
++        return true;
++    }
++    if (now - fpSteerMs < cfg::FP_STEER_MS) return true;
++    fpSteerMs = now;
++    const float dir = fpDirCount > 0 ? fpDirSum / fpDirCount : headingDeg;
++    float c = cfg::FP_HEADING_KP * (dir - headingDeg);   // + = has to turn left: right wheel more forward
++    if (c >  cfg::FP_HEADING_LIMIT) c =  cfg::FP_HEADING_LIMIT;
++    if (c < -cfg::FP_HEADING_LIMIT) c = -cfg::FP_HEADING_LIMIT;
++    const int16_t d = static_cast<int16_t>(c);
++    driveWheels(-fpSpeed() - d, -fpSpeed() + d, now);
++    return true;
++}
++
++void updateFp(uint32_t now) {
++    if (!fpOn) return;
++    const bool  fwd = fpPass % 2 == 0;
++    const float x   = travelledCm() - fpX0;
++    if (!fpMoving) {
++        if (now - fpSinceMs < cfg::FP_REST_MS) return;
++        if (fpPass >= cfg::FP_PASSES) {
++            fpOn = false;
++            out.println(F("# Q done"));
++            return;
++        }
++        fpBeginPass(now);
++        return;
++    }
++    if (now - fpSinceMs > cfg::FP_PASS_MAX_MS) {
++        fpStop(now, F("the robot does not get there"));
++        return;
++    }
++    if (fwd ? x >= cfg::FP_LENGTH_CM : x <= 0.0f) {
++        fpRest(now);
++        ++fpPass;
++        return;
++    }
++    if (!gyroFresh(now)) {
++        fpStop(now, F("the gyro does not answer"));
++        return;
++    }
++    if (!fpSteer(now, x)) {
++        fpStop(now, F("the line is lost"));
++        return;
++    }
++    if (now - fpPingMs < cfg::SCAN_PERIOD_MS) return;
++    fpPingMs = now;
++    const float cm = usCm();
++    out.print(F("Q,"));
++    out.print(fpPass + 1);
++    out.print(fwd ? F(",F,") : F(",B,"));
++    out.print(fpSpeed());
++    out.print(',');
++    out.print(x, 2);
++    out.print(',');
++    out.print(cm, 2);
++    out.print(',');
++    out.println(headingDeg, 1);
++}
++
+ bool handle(char c, uint32_t now) {
+     const int16_t p = speedPwm;
+     // During the auto-test only STOP and the reports answer: a wrong key must not start something else.
+@@ -2800,6 +2930,9 @@ bool handle(char c, uint32_t now) {
+         desk::endReply(now);
+         return true;
+     }
++    if (fpOn && isalnum(c) && c != 'Q') {   // any other key ends the ultrasonic test first
++        fpStop(now, F("another key"));
++    }
+     switch (c) {
+         case 'A':   // the whole auto-test
+             if (const __FlashStringHelper* no = autoProblem(now)) {
+@@ -2888,6 +3021,21 @@ bool handle(char c, uint32_t now) {
+             holding = false;
+             gripFull(false, now);
+             return true;
++        case 'Q':
++            if (armBusy() || armPos() > 2 * cfg::ARM_IN_STOP_PULSES || cfg::US_PORT == 0) {
++                out.println(F("# Q refused: bring the arm in first (e), and the ultrasonic must be plugged in"));
++                return true;
++            }
++            if (!gyroFresh(now)) {
++                out.println(F("# Q refused: the gyro is not ready (c = calibrate, keep the robot still)"));
++                return true;
++            }
++            if (!fpOn && !(readEyes().leftBlack && !readEyes().rightBlack)) {
++                out.println(F("# Q refused: put the robot's LEFT line eye (gripper side) on the line, the right one on white"));
++                return true;
++            }
++            if (!fpOn) startFp(now);
++            return true;
+         case 'J':   // the jaws are fully closed now: nothing moves
+             setJawsClosed(now);
+             return true;
+@@ -3145,7 +3293,7 @@ void updateArmHome(uint32_t now) {
+ const char* manualMove(const proto::Command& cmd, uint32_t now) {
+     if (!cmd.hasSeq) return "SEQ";
+     if (hmi.state() != mission::State::Ready || autoTest.active() || picker.active() || placer.active() ||
+-        follower.active() || joiner.active() || lineTurn.active() || step != Step::None || biasLeft > 0) return "STATE";
++        follower.active() || joiner.active() || lineTurn.active() || fpOn || step != Step::None || biasLeft > 0) return "STATE";
+     const char* a = cmd.args;
+     if (!strcmp_P(a, PSTR("ARM_HOME"))) {
+         stopAll(now, F("arm IN"));   // a push may still be running
+@@ -3195,7 +3343,7 @@ void onFrame(const char* body, bool fromBt, uint32_t now) {
+         const mission::State st = hmi.state();   // nothing moves for it: also allowed after a STOP
+         if ((st != mission::State::Ready && st != mission::State::WaitResume && st != mission::State::End) ||
+             armBusy() || running || gripPwmNow != 0 ||
+-            follower.active() || joiner.active() || lineTurn.active() || step != Step::None) return replyHmi(cmd, "STATE");
++            follower.active() || joiner.active() || lineTurn.active() || fpOn || step != Step::None) return replyHmi(cmd, "STATE");
+         replyHmi(cmd, nullptr);
+         handle('c', now);
+         return;
+@@ -3398,6 +3546,7 @@ void loop() {
+     desk::poll(now, handle);
+     updateHmi(now);
+     updateJoin(now);
++    updateFp(now);
+     updateFollow(now);
+     updateStep(now);
+     updateSide(now);
+diff --git a/tools/us_tilt_test.py b/tools/us_tilt_test.py
+new file mode 100644
+index 0000000..04dfc47
+--- /dev/null
++++ b/tools/us_tilt_test.py
+@@ -0,0 +1,214 @@
++"""Ultrasonic test: can the robot tell a tilted cube from a straight one?  (docs/ultrasonic_tilt_test.md)
++
++Record:   <platformio python> tools/us_tilt_test.py record COM5
++Analyse:  python tools/us_tilt_test.py analyse tests/results/<file>.csv
++
++Check:    python tools/us_tilt_test.py check <first file> <second file>   (thresholds from the first, score on the second)
++
++Recording needs pyserial, which PlatformIO's own Python has (~/.platformio/penv/Scripts/python.exe).
++"""
++import csv, math, statistics as st, sys, time
++from datetime import datetime
++from pathlib import Path
++
++robot = None
++CUBE_X = 13.5        # cm ahead of the start: the middle of the STRAIGHT cube (config.h FP_LENGTH_CM / 2)
++MAX_TURN = 4.0       # deg either side of the line's direction; line following alone swings 1-3 deg
++# Not "near": here the cube is always at the same distance, in a run the robot does not know it.
++COMPARED = ["echoes", "width", "gaps", "lopsided"]
++HALF = 1.5           # cm: half the cube's side
++NEAR_CM, FAR_CM = 3.0, 24.0
++CLUSTER_CM = 3.0     # echoes this much farther than the nearest one are strays (same as SCAN_CORE_BAND_CM)
++STRAIGHT, TILTED = 5, 15   # deg: up to 5 counts as straight, from 15 as tilted
++FIELDS = ["angle", "distance", "pass", "dir", "pwm", "x", "cm", "heading"]
++
++
++def record(port):
++    import serial
++    global robot
++    out = Path("tests/results") / f"{datetime.now():%Y-%m-%d_%H%M}_ultrasonic_tilt.csv"
++    robot = link = serial.Serial(port, 115200, timeout=1)
++    print("The robot restarts now: keep it still for 5 s (gyro).")
++    time.sleep(5)
++    print("Angle in degrees, + = turned anticlockwise seen from above. Empty line = finished.")
++    distance = input("Distance from the ultrasonic to the cube's nearest point, cm [10]: ").strip() or "10"
++    with out.open("w", newline="") as f:
++        runs = []
++
++        def save():
++            f.seek(0)
++            f.truncate()
++            csv.writer(f).writerows([FIELDS] + [r for run in runs for r in run])
++            f.flush()
++
++        save()
++        while True:
++            a = input(f"\nCube angle at {distance} cm (u = remove the last one, d = change the distance): ").strip()
++            if not a:
++                break
++            if a == "u":
++                if runs:
++                    gone = runs.pop()
++                    save()
++                    print(f"  removed: {gone[0][0]} deg. Left: {', '.join(run[0][0] for run in runs) or 'nothing'}")
++                continue
++            if a == "d":
++                distance = input("New distance, cm: ").strip()
++                continue
++            try:
++                float(a), float(distance)
++            except ValueError:
++                print("A number, please.")
++                continue
++            rows, done = [], False
++            link.reset_input_buffer()
++            link.write(b"\n")
++            time.sleep(0.1)                      # a letter is a command only at the start of a line
++            link.write(b"Q")
++            end = time.time() + 40
++            while time.time() < end and not done:   # Ctrl+C: see main, the robot is stopped
++                line = link.readline().decode("ascii", "replace").strip()
++                if line.startswith("Q,"):
++                    p = line.split(",")
++                    if len(p) == 7:
++                        rows.append([a, distance] + p[1:])
++                elif line.startswith("# Q"):
++                    print(" ", line)
++                    if "refused" in line or "stopped" in line:
++                        break
++                    done = line == "# Q done"
++            if not done:
++                link.write(b"\ns")
++                print("  NOT saved: the test did not finish. Put the robot back and repeat this angle.")
++                continue
++            runs.append(rows)
++            save()
++            line = st.mean(float(r[7]) for r in rows if r[3] == "F" and float(r[5]) >= 8)
++            h = [float(r[7]) - line for r in rows]
++            print(f"  saved, {sum(float(r[6]) > 0 for r in rows)} echoes in {len(rows)} readings."
++                  f" Heading {min(h):+.1f} to {max(h):+.1f} deg from the line")
++            if max(map(abs, h)) > MAX_TURN:
++                print(f"  More than {MAX_TURN:.0f} deg: better to remove it (u) and repeat.")
++            if float(a) == 0:
++                seen = [m["middle"] for p in range(1, 9) for m in
++                        [features([(float(r[5]), float(r[6])) for r in rows if int(r[2]) == p], 0)] if "middle" in m]
++                if seen:
++                    print(f"  The straight cube is seen {st.mean(seen):+.1f} cm from where it should be (+ = farther ahead).")
++    link.close()
++    print(f"\nSaved in {out}")
++    analyse(out)
++
++
++def cube_middle(angle):
++    """cm ahead of the start. The cube turns round a corner of its near face, so that its nearest point stays at
++    the same distance: the corner nearer the start for +, the other one for -. Its middle moves along with it."""
++    t = math.radians(abs(angle))
++    shift = HALF * (1 - math.cos(t) + math.sin(t))
++    return CUBE_X - shift if angle > 0 else CUBE_X + shift
++
++
++def features(points, angle):
++    """points: (x, cm) of one pass. What the robot could know about the cube from it."""
++    ok = [(x, c) for x, c in points if NEAR_CM < c < FAR_CM]
++    if not ok:
++        return {"echoes": 0}
++    near = min(c for _, c in ok)
++    ok = [(x, c) for x, c in ok if c <= near + CLUSTER_CM]
++    xs = [x for x, _ in ok]
++    span = [1 for x, _ in points if min(xs) - 0.01 <= x <= max(xs) + 0.01]
++    f = {"echoes": len(ok), "near": near, "width": max(xs) - min(xs), "gaps": 1 - len(ok) / len(span),
++         "middle": (max(xs) + min(xs)) / 2 - cube_middle(angle)}
++    if len(ok) >= 4:
++        mx, my = st.mean(xs), st.mean(c for _, c in ok)
++        f["slope"] = sum((x - mx) * (c - my) for x, c in ok) / sum((x - mx) ** 2 for x in xs)
++        f["lopsided"] = abs(f["slope"])
++    return f
++
++
++def load(path):
++    passes = {}
++    run, last = 0, None
++    for r in csv.DictReader(open(path, newline="")):
++        n = int(r["pass"])
++        if last is None or n < last[0] or (r["angle"], r["distance"]) != last[1]:
++            run += 1                             # the same angle recorded twice stays two runs
++        last = (n, (r["angle"], r["distance"]))
++        passes.setdefault((run, float(r["angle"]), float(r["distance"]), int(r["pwm"]), r["dir"], n), []).append(
++            (float(r["x"]), float(r["cm"])))
++    return [(k, features(v, k[1])) for k, v in passes.items()]
++
++
++def best_split(low, high):
++    """The threshold that best separates two groups: (share right, both groups weighted alike, threshold, side)."""
++    values = sorted(set(low + high))
++    best = (0.0, 0.0, ">")
++    for a, b in zip(values, values[1:]):
++        t = (a + b) / 2
++        right = (sum(v < t for v in low) / len(low) + sum(v > t for v in high) / len(high)) / 2
++        best = max(best, (right, t, ">"), (1 - right, t, "<"))
++    return best
++
++
++def groups_at(data, pwm):
++    return [[f for k, f in data if k[3] == pwm and (abs(k[1]) <= STRAIGHT if g == 0 else abs(k[1]) >= TILTED)]
++            for g in (0, 1)]
++
++
++def check(first, second):
++    a, b = load(first), load(second)
++    for pwm in sorted({k[3] for k, _ in a} & {k[3] for k, _ in b}):
++        print(f"\nSpeed PWM {pwm}: thresholds from {first}, score on {second}")
++        for n in COMPARED:
++            (l1, h1), (l2, h2) = ([[f[n] for f in g if n in f] for g in groups_at(d, pwm)] for d in (a, b))
++            if min(map(len, (l1, h1, l2, h2))) < 4:
++                print(f"  {n:9} too few passes have it")
++                continue
++            _, t, side = best_split(l1, h1)
++            tilted = (lambda v: v > t) if side == ">" else (lambda v: v < t)
++            print(f"  {n:9} tilted if {side} {t:.2f}:  straight seen as straight {sum(not tilted(v) for v in l2)}/{len(l2)},"
++                  f"  tilted seen as tilted {sum(map(tilted, h2))}/{len(h2)}")
++
++
++def analyse(path):
++    data = load(path)
++    names = ["echoes", "width", "gaps", "near", "middle", "slope"]
++    for pwm in sorted({k[3] for k, _ in data}):
++        print(f"\nSpeed PWM {pwm}   (mean +- spread over the passes; middle = where the robot would put the cube, cm off)")
++        print(f"{'cm':>5}{'angle':>7}{'passes':>8}" + "".join(f"{n:>15}" for n in names))
++        for dist, angle in sorted({(k[2], k[1]) for k, _ in data if k[3] == pwm}):
++            fs = [f for k, f in data if (k[3], k[2], k[1]) == (pwm, dist, angle)]
++            cells = []
++            for n in names:
++                v = [f[n] for f in fs if n in f]
++                cells.append(f"{st.mean(v):8.2f} +-{st.pstdev(v):4.2f}" if v else "-")
++            print(f"{dist:5.1f}{angle:7.0f}{len(fs):8}" + "".join(f"{c:>15}" for c in cells))
++        groups = groups_at(data, pwm)
++        if min(map(len, groups)) < 4:
++            print("Not enough straight and tilted passes to compare.")
++            continue
++        print(f"Straight (up to {STRAIGHT} deg) or tilted (from {TILTED} deg)? One number, one threshold:")
++        for n in COMPARED:
++            low, high = ([f[n] for f in g if n in f] for g in groups)
++            if len(low) < 4 or len(high) < 4:
++                print(f"  {n:9} too few passes have it ({len(low)} straight, {len(high)} tilted)")
++                continue
++            share, t, side = best_split(low, high)
++            print(f"  {n:9} {share:4.0%} right   tilted if {side} {t:.2f}   (from {len(low)} straight, {len(high)} tilted passes)")
++        print("  50% = guessing. From 90% on, worth checking on a second recording (check).")
++
++
++if __name__ == "__main__":
++    if len(sys.argv) == 3 and sys.argv[1] == "record":
++        try:
++            record(sys.argv[2])
++        except KeyboardInterrupt:
++            if robot:
++                robot.write(b"\ns")
++                robot.flush()
++            print("\nStopped. The angles already saved are kept.")
++    elif len(sys.argv) == 3 and sys.argv[1] == "analyse":
++        analyse(sys.argv[2])
++    elif len(sys.argv) == 4 and sys.argv[1] == "check":
++        check(sys.argv[2], sys.argv[3])
++    else:
++        print(__doc__)
