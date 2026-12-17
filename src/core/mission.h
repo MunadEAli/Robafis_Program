@@ -57,6 +57,12 @@ public:
     void recoveryDone() {
         if (state_ == State::Recovery) state_ = State::Running;
     }
+    void abandonRun() {                      // the stopped run cannot be continued: ready for a new one
+        if (state_ == State::Recovery) state_ = State::Ready;
+    }
+    void newRun() {                          // the last run's result has been reported
+        if (state_ == State::End) state_ = State::Ready;
+    }
     void finished() {                        // the run is over (AUTOTEST_DONE or time limit)
         if (state_ == State::Running) state_ = State::End;
     }

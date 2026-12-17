@@ -1,5 +1,6 @@
 #include "desk_io.h"
 #include "config.h"
+#include "core/protocol.h"
 
 static_assert(cfg::BT_SERIAL_PORT == 2 || cfg::BT_SERIAL_PORT == 3, "Bluetooth is on Serial2 or Serial3");
 
@@ -10,11 +11,16 @@ HardwareSerial& BT = (cfg::BT_SERIAL_PORT == 2) ? Serial2 : Serial3;
 
 constexpr uint16_t CHATTER_SHOW_EVERY_MS = 5000;
 
+bool         logToBt = true;
+FrameHandler frames  = nullptr;
+proto::Reader readers[2] = {proto::Reader(true), proto::Reader(false)};   // USB may skip *CS
+constexpr uint16_t FRAME_GAP_MS = 500;   // a frame that stops arriving for this long is dropped
+
 class BothLinks : public Print {
 public:
     size_t write(uint8_t c) override {
         Serial.write(c);
-        BT.write(c);
+        if (logToBt) BT.write(c);
         return 1;
     }
 };
@@ -62,6 +68,22 @@ void flushRaw(Link& l, uint32_t now) {
 }
 
 void receive(Link& l, char c, uint32_t now, Handler handler) {
+    if (frames) {   // first: a piece of a frame must never count as a letter command
+        const bool bt = (&l == &links[1]);
+        proto::Reader& r = readers[bt ? 1 : 0];
+        if (r.inFrame() && now - l.lastByteMs > FRAME_GAP_MS) r.reset();
+        const bool before = r.inFrame();
+        const bool whole  = r.push(c);
+        if (before || r.inFrame()) {
+            l.lastByteMs = now;
+            if (!r.inFrame()) l.atLineStart = true;
+            if (whole) {
+                current = &l;
+                frames(r.body(), bt, now);
+            }
+            return;
+        }
+    }
     if (now - l.lastByteMs > cfg::CMD_GAP_MS) {   // silence before this byte: a new "line"
         flushRaw(l, now);
         l.atLineStart = true;
@@ -97,6 +119,17 @@ void poll(uint32_t now, Handler handler) {
         if (l.rawLen > 0 && now - l.lastByteMs > cfg::CMD_GAP_MS) flushRaw(l, now);
     }
 }
+
+void onFrames(FrameHandler handler) { frames = handler; }
+
+void frame(const char* body, bool usbToo) {
+    char buf[proto::MAX_BODY + 8];
+    if (proto::encode(body, buf, sizeof(buf)) == 0) return;
+    if (usbToo) Serial.print(buf);
+    BT.print(buf);
+}
+
+void btLog(bool on) { logToBt = on; }
 
 void endReply(uint32_t now) {
     both.print(F("  (from "));

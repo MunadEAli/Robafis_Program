@@ -2,11 +2,12 @@
 
 This is the contract between the laptop HMI and the robot's firmware (MegaPi). Both sides follow it, so either side can change its code without breaking the other. To change the protocol, agree with the firmware side first and bump the version number here.
 
-**Status (1 Dec 2026):**
-- The robot firmware answers START, STOP, RESUME, PING and CFG.
-- It reports its state and a heartbeat.
-- It doesn't drive any motors yet, so START only changes the state.
-- The EVT reports come later, in the same format.
+**Status (16 Dec 2026):**
+- `hw_robot` runs the whole auto-test from these frames, and sends the EVT reports. First complete run over Bluetooth: 16 Dec, 31.2 s. STOP time not measured yet.
+- The HMI is one web page: [`tools/hmi/index.html`](../tools/hmi/index.html) (section 8).
+- The main firmware (`env:megapi`) answers the same commands but doesn't drive any motors yet.
+- Added to version 1 on 16 Dec, without changing what was there: `CAL`, the reason `NOT_READY`, and the EVT list.
+- `hw_robot` differs from the state diagram in two places, after RESUME and after END (section 5).
 
 ## 1. Connecting
 
@@ -68,16 +69,44 @@ Every command carries a **sequence number** right after its name: `<NAME>,<seq>[
 | `RESUME,<seq>` | continue after a STOP | WAIT_RESUME |
 | `PING,<seq>` | link check; send it every 500 ms | any state |
 | `CFG,<seq>,<scenario>,<stability or ->,<length min>,<strategy>` | configure the next run. `<scenario>` = `AUTOTEST` or `MATCH`; the other fields are not used yet | READY |
+| `CAL,<seq>` | calibrate the gyro: the robot must stay still for 2 s (`hw_robot` only) | READY, WAIT_RESUME, END |
+| `MAN,<seq>,<action>` | move the arm or the gripper by hand (`hw_robot` only), see below | READY |
+
+`MAN` actions. Every move ends by itself, and STOP cuts it:
+
+| Action | What it does |
+| --- | --- |
+| `ARM_HOME` | the arm comes in and stops 30 pulses before zero |
+| `ARM_OUT` | 0.4 s push out, never past the OUT limit. Send it again every 0.25 s to keep moving |
+| `ARM_IN` | 0.4 s push in, **not limited**: only when the counted position is wrong. Never push the arm into its inner end |
+| `ARM_ZERO` | the arm is fully in now: count from here. Nothing moves. Wrong if the arm is out: the OUT limit moves too |
+| `GRIP_OPEN`, `GRIP_CLOSE` | all the way, by the counted time |
+| `GRIP_ZERO` | the jaws are fully closed now: count from here. Nothing moves. Wrong if they are open: `GRIP_OPEN` would push them too far |
+| `GRIP_OPEN_BIT`, `GRIP_CLOSE_BIT` | 0.3 s push, when the count is wrong |
 
 ## 4. Messages (robot → HMI)
 
 | Frame | When |
 | --- | --- |
 | `ACK,<seq>` | the command was accepted |
-| `NAK,<seq>,<reason>` | the command was refused. `<seq>` is `-` if it was missing. Reasons: `STATE` (not allowed in this state), `SEQ` (missing or bad seq), `ARGS` (bad CFG arguments), `UNKNOWN` (unknown command) |
+| `NAK,<seq>,<reason>` | the command was refused. `<seq>` is `-` if it was missing. Reasons: `STATE` (not allowed in this state), `SEQ` (missing or bad seq), `ARGS` (bad CFG arguments), `UNKNOWN` (unknown command), `NOT_READY` (`hw_robot`: something is missing for a run; an `EVT,WHY` with the cause follows) |
 | `STATE,<state>,<safe>` | on every state change. `<safe>` = 1 while the motors are not allowed to move |
-| `HB,<t s>,<x cm>,<state>,<loop max ms>` | twice a second. `<t>` is the robot's clock; `<x>` is its position along the line (`-` until odometry exists); `<loop max ms>` is the slowest firmware loop in the last 0.5 s |
-| `EVT,...` | **coming later**: `EVT,RES_SEEN,<W/E/M>`, `EVT,RES_TAKEN,<type>`, `EVT,TARGET,<zone>`, `EVT,RES_DEPOSITED,<zone>`, `EVT,INFRA_BUILT,<zone>`, `EVT,TERRITORY,<colour>`, `EVT,AUTOTEST_DONE`. These are the reports the governor scores. |
+| `HB,<t s>,<x cm>,<state>,<loop max ms>` | twice a second. `<t>` is the robot's clock; `<x>` is its position along the line (`-` when it is not known: in `hw_robot`, outside an auto-test); `<loop max ms>` is the slowest firmware loop in the last 0.5 s |
+| `EVT,RES_SEEN,<type>` | the colour sensor has recognised a cube: `W` water (blue), `E` energy (yellow), `M` materials (red) |
+| `EVT,RES_TAKEN,<type>` | the cube has been picked (`-` = colour not known) |
+| `EVT,TARGET,<zone>` | where the cube is going, for example `HABITAT` |
+| `EVT,RES_DEPOSITED,<zone>` | the cube has been placed |
+| `EVT,STEP,<step>` | auto-test step: `JOIN`, `SEEK`, `PICK`, `TURN`, `RETURN`, `ZONE`, `PLACE`, then `DONE` or `FAILED` |
+| `EVT,AUTOTEST_DONE,<s>` | the auto-test is complete, with its time in seconds |
+| `EVT,AUTOTEST_FAILED,<why>` | the robot gave up and stopped by itself |
+| `EVT,GYRO,<state>` | `READY`, `CALIBRATING` or `NOT_READY`, on every change |
+| `EVT,ARM,<pulses>,<percent>` | arm position from zero and how far the jaws are closed, on a change, at most twice a second, not during a run |
+| `EVT,US,<cm>` | what the ultrasonic sees now, twice a second in READY while nothing moves (`0.0` = nothing) |
+| `EVT,PICK,<what>,<type>,<pulses>` | the arm's search: `SAW`, then `SURE` or `LOST` (second look), `CLOSE`; or `NONE` / `STUCK` |
+| `EVT,OBJ,<kind>,<width>,<distance>,<echoes>,<x or ->` | an object seen while driving: `CUBE`, `NOISE`, `OBSTACLE`, `ROBOT` or `FAR` |
+| `EVT,SCAN,<readings>,<echoes>,<nearest cm>` | the end of a scan |
+| `EVT,WHY,<text>` | a sentence for the operator |
+| `EVT,INFRA_BUILT,<zone>`, `EVT,TERRITORY,<colour>` | **coming later**, for the match |
 
 ## 5. Robot states
 
@@ -88,7 +117,9 @@ BOOT ──> READY ──START──> RUNNING ──(run finished)──> END
 ```
 
 - **RESUME never starts a run.** After a STOP sent in READY or END, RESUME goes back to READY or END.
-- **ESTOP and RECOVERY are short.** For now they pass in the same instant; with motors, ESTOP lasts until the wheels have stopped.
+- **ESTOP and RECOVERY are short.** ESTOP lasts until the encoders stand still. In the main firmware, without motors, both pass in the same instant.
+- **`hw_robot`: a stopped auto-test is not continued from the middle.** After RESUME the arm comes in (RECOVERY), then the state is READY. Put the robot back to its start position and press START.
+- **`hw_robot`: END lasts 2 s**, then the state is READY for the next run.
 - **On connecting, the HMI learns the current state** from the next `HB` (within 0.5 s).
 
 **Suggested HMI buttons:**
@@ -110,7 +141,8 @@ HMI -> $RESUME,4*01           robot -> $ACK,4*51   $STATE,RECOVERY,0*64   $STATE
 
 - **STOP must take effect within 3 s** (rules); **we target under 0.5 s**. The HMI should measure the time from sending STOP to receiving `STATE,ESTOP` or `STATE,WAIT_RESUME` and display it. These measurements go into the dossier.
 - **The HMI sends PING every 500 ms.** The robot answers each one with ACK.
-- **No frame from the robot for 1.5 s means the link is lost.** Heartbeats arrive every 0.5 s. Show that clearly. What the robot itself does when the link is lost is not decided yet (plan item O-03).
+- **No frame from the robot for 1.5 s means the link is lost.** Heartbeats arrive every 0.5 s. Show that clearly. What the robot itself does when the link is lost is not decided yet (plan item O-03). For now a run in `hw_robot` **continues** (`cfg::HMI_LOST_STOPS = false`).
+- **`hw_robot`: while an HMI is sending frames, Bluetooth carries only frames** and the text log goes to USB only. After 2 s without a frame the text log comes back on Bluetooth.
 
 ## 7. Reference client and testing
 
@@ -159,3 +191,17 @@ async function send(name, ...args) {
 (If `writeValueWithoutResponse` is refused, use `writeValueWithResponse`.)
 
 **Without Bluetooth:** with the robot plugged in by USB, the serial monitor (115200 baud) shows every frame. You can type frames there without the checksum, for example `$START,1` then Enter. This shortcut only works on USB; over Bluetooth the checksum is always required.
+
+## 8. The laptop HMI
+
+[`tools/hmi/index.html`](../tools/hmi/index.html) is one file. It needs no installation and no internet.
+
+1. Upload `hw_robot` and close anything else connected to the robot (a phone, another laptop).
+2. Open the file in Edge or Chrome, on a computer with Bluetooth.
+3. Press **Connect** and choose `Makeblock_LE...`.
+4. Wait for "Ready" and gyro "Ready", then press **START**.
+
+- **STOP** is the red button, the space bar or Esc, as long as the page is in front. The page sends STOP again every 0.3 s until the robot confirms it.
+- "Runs and stops" shows each STOP time, from the press to the robot's confirmation. **Save log** writes everything to a CSV file; use it for the dossier. **Clear log** empties the messages and the list of runs and stops (not during a run).
+- **Arm and gripper buttons** put the robot back after a failure, in READY. After a STOP, press RESUME first: it already brings the arm in. Close the jaws before START, because open jaws are in the ultrasonic's way and START is refused.
+- If the link drops, the page says so and reconnects by itself. Until then STOP does not reach the robot, so keep a hand near the power switch.

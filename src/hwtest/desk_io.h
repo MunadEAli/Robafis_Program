@@ -20,6 +20,13 @@ void   begin();
 Print& out();
 void   poll(uint32_t now, Handler handler);
 
+// HMI frames ($...*CS, src/core/protocol.h), for programs that want them. Each whole, valid frame received
+// goes to the handler, never to the letter commands. A program that sets no handler works as before.
+typedef void (*FrameHandler)(const char* body, bool fromBt, uint32_t now);
+void   onFrames(FrameHandler handler);
+void   frame(const char* body, bool usbToo = true);   // sends $<body>*CS to Bluetooth (and USB)
+void   btLog(bool on);                                 // false: out() prints to USB only (the HMI wants only frames)
+
 // Ends a reply line with "  (from USB, t=12345 ms)" for the command being handled.
 void endReply(uint32_t now);
 

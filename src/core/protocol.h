@@ -76,6 +76,8 @@ public:
 
     const char* body() const { return buf_; }
     uint16_t badFrames() const { return bad_; }
+    bool     inFrame() const { return inFrame_; }   // a frame has started and not ended yet
+    void     reset() { inFrame_ = false; len_ = 0; }
 
 private:
     bool finish() {
@@ -106,7 +108,7 @@ private:
 };
 
 // ---------- Commands from the HMI ----------
-enum class Cmd : uint8_t { Start, Stop, Resume, Ping, Cfg, Unknown };
+enum class Cmd : uint8_t { Start, Stop, Resume, Ping, Cfg, Cal, Man, Unknown };
 
 struct Command {
     Cmd         type   = Cmd::Unknown;
@@ -129,6 +131,8 @@ inline Command parseCommand(const char* body) {
     else if (nameIs(body, nameLen, "RESUME")) c.type = Cmd::Resume;
     else if (nameIs(body, nameLen, "PING"))   c.type = Cmd::Ping;
     else if (nameIs(body, nameLen, "CFG"))    c.type = Cmd::Cfg;
+    else if (nameIs(body, nameLen, "CAL"))    c.type = Cmd::Cal;
+    else if (nameIs(body, nameLen, "MAN"))    c.type = Cmd::Man;
     if (comma == nullptr) return c;
 
     // Sequence number: 1 to 5 digits, value <= 65535.

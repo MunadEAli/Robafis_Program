@@ -96,6 +96,29 @@ void test_double_stop_keeps_resume_target() {
     TEST_ASSERT_TRUE(m.state() == State::Recovery); // still goes back to the run
 }
 
+void test_stopped_auto_test_goes_back_to_ready() {
+    Mission m = ready();
+    m.abandonRun();
+    m.newRun();
+    TEST_ASSERT_TRUE(m.state() == State::Ready);
+    send(m, "START,1");
+    m.abandonRun();                                 // only after a RESUME
+    m.newRun();
+    TEST_ASSERT_TRUE(m.state() == State::Running);
+    send(m, "STOP,2");
+    m.motorsStopped();
+    m.abandonRun();                                 // never without the RESUME command
+    TEST_ASSERT_TRUE(m.state() == State::WaitResume);
+    send(m, "RESUME,3");
+    m.abandonRun();
+    TEST_ASSERT_TRUE(m.state() == State::Ready);
+    TEST_ASSERT_TRUE(send(m, "START,4").ack);
+    m.finished();
+    TEST_ASSERT_FALSE(send(m, "START,5").ack);
+    m.newRun();
+    TEST_ASSERT_TRUE(send(m, "START,6").ack);
+}
+
 void test_commands_refused_in_wrong_state() {
     Mission m = ready();
     mission::Reply r = send(m, "RESUME,1");
@@ -132,6 +155,7 @@ int main() {
     RUN_TEST(test_stop_in_every_state_makes_it_safe);
     RUN_TEST(test_resume_never_starts_a_run);
     RUN_TEST(test_double_stop_keeps_resume_target);
+    RUN_TEST(test_stopped_auto_test_goes_back_to_ready);
     RUN_TEST(test_commands_refused_in_wrong_state);
     RUN_TEST(test_bad_frames_get_reasons);
     RUN_TEST(test_cfg_sets_mode);

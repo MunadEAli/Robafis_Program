@@ -133,6 +133,14 @@ void test_parse_commands() {
     TEST_ASSERT_TRUE(proto::parseCommand("stop,1").type == proto::Cmd::Unknown);   // upper case only
 }
 
+void test_manual_move_command() {
+    const proto::Command c = proto::parseCommand("MAN,7,ARM_OUT");
+    TEST_ASSERT_TRUE(c.type == proto::Cmd::Man);
+    TEST_ASSERT_TRUE(c.hasSeq);
+    TEST_ASSERT_EQUAL_UINT16(7, c.seq);
+    TEST_ASSERT_EQUAL_STRING("ARM_OUT", c.args);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_checksum_and_encode);
@@ -144,5 +152,6 @@ int main() {
     RUN_TEST(test_new_dollar_restarts_frame);
     RUN_TEST(test_too_long_frame_dropped);
     RUN_TEST(test_parse_commands);
+    RUN_TEST(test_manual_move_command);
     return UNITY_END();
 }

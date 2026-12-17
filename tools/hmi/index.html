@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>ColonyAFIS governor</title>
+<!-- Laptop HMI for hw_robot over Bluetooth Low Energy (protocol: docs/hmi_protocol.md). One file, no internet
+     and nothing to install: open it in Edge or Chrome. Colours and Bluetooth steps follow Alfred's Mac console. -->
+<style>
+:root{--ink:#172a3d;--muted:#4f6475;--line:#d3dde4;--accent:#007865;--bg:#eef2f5;--deep:#122637;--red:#be3434;--amber:#a4510e;color-scheme:light}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:var(--deep);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:12px max(3vw,16px)}
+h1{font-size:20px;margin:0;font-weight:650}h2{font-size:16px;margin:0 0 10px}
+header .gap{flex:1}
+#link::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#8296a5;margin-right:8px}
+#link.ok::before{background:#71e0c6}#link.bad::before{background:#ff7b72}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 18px;border:1px solid #c3d0d9;border-radius:8px;background:#fff;color:var(--ink);cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:3px solid #24a58e;outline-offset:2px}
+main{padding:18px max(3vw,16px) 28px;max-width:1280px;margin:auto;display:grid;gap:16px}
+#note{padding:12px 16px;border-radius:8px;background:#fff1df;color:#7c3c0b}
+#note.bad{background:#fde5e3;color:#8c1f1f}
+.drive{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px}
+#state{font-size:clamp(30px,4.6vw,50px);font-weight:700;line-height:1.1}
+#hint{color:var(--muted);margin:4px 0 14px;min-height:1.45em}
+.nums{display:flex;flex-wrap:wrap;gap:6px 28px}.nums b{display:block;font-size:24px;font-weight:600}.nums span{color:var(--muted);font-size:14px}
+.keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#stop{grid-column:1/-1;min-height:132px;font-size:40px;background:var(--red);border-color:var(--red);color:#fff}
+#stop small{display:block;font-size:15px;font-weight:400}
+#start{min-height:64px;font-size:21px;background:var(--accent);border-color:var(--accent);color:#fff}
+#resume{min-height:64px;font-size:21px;background:var(--amber);border-color:var(--amber);color:#fff}
+#cal{grid-column:1/-1;min-height:56px;font-size:19px}#cal.need:enabled{background:var(--amber);border-color:var(--amber);color:#fff}
+#start:disabled,#resume:disabled{background:#fff;color:var(--ink);border-color:#c3d0d9}
+svg{display:block;width:100%;height:auto}
+ol{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+li{border-top:5px solid var(--line);padding-top:6px;font-size:14px;color:var(--muted)}
+li b{display:block;min-height:1.45em;font-weight:600}li.now{border-color:var(--amber);color:var(--ink)}li.done{border-color:var(--accent);color:var(--ink)}li.bad{border-color:var(--red);color:var(--red)}
+.hand{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 32px}.hand .row{justify-content:flex-start;margin:0}.hand p{margin:0 0 8px}.hand p b{font-weight:600}
+.low{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px}
+#log{height:210px;overflow:auto;margin:0;font:13px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.row h2{margin:0}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:5px 4px;border-bottom:1px solid var(--line)}th{font-weight:600;color:var(--muted)}
+@media(max-width:760px){.drive,.low,.hand{grid-template-columns:minmax(0,1fr)}.drive .keys{order:-1}ol{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header><h1>ColonyAFIS governor</h1><span id="link" role="status">Not connected</span><span class="gap"></span>
+<button id="connect">Connect</button></header>
+<main>
+<div id="note" role="alert" hidden></div>
+<div class="drive">
+  <section class="panel">
+    <div id="state" role="status">Offline</div>
+    <p id="hint">Switch the robot on, then press Connect.</p>
+    <div class="nums"><div><b id="time">0.0 s</b><span>run time, limit 120 s</span></div><div><b id="pos">-</b><span>x along the line</span></div><div><b id="gyro">-</b><span>gyro</span></div><div><b id="us">-</b><span>ultrasonic now</span></div><div><b id="cube">-</b><span>cube</span></div></div>
+  </section>
+  <section class="keys"><button id="stop" disabled>STOP<small>Space or Esc</small></button><button id="start" disabled>START</button><button id="resume" disabled>RESUME</button><button id="cal" disabled>Calibrate gyro</button></section>
+</div>
+<section class="panel"><svg id="track" viewBox="0 0 1300 250" role="img" aria-label="Robot position along the colony line"></svg><ol id="steps"></ol></section>
+<section class="panel hand" aria-label="Arm and gripper by hand">
+  <div><p><b>Arm</b> <span id="arm">-</span></p><div class="row"><button data-man="ARM_HOME">Retract</button><button id="out" data-man="ARM_OUT">Extend (hold)</button><button data-man="ARM_IN">In a bit</button><button data-man="ARM_ZERO">Set zero</button></div></div>
+  <div><p><b>Gripper</b> <span id="jaws">-</span></p><div class="row"><button data-man="GRIP_OPEN">Open</button><button data-man="GRIP_CLOSE">Close</button><button data-man="GRIP_OPEN_BIT">Open a bit</button><button data-man="GRIP_CLOSE_BIT">Close a bit</button><button data-man="GRIP_ZERO">Set closed</button></div></div>
+</section>
+<div class="low">
+  <section class="panel"><div class="row"><h2>Messages</h2><span class="pair"><button id="clear">Clear log</button> <button id="save">Save log</button></span></div><pre id="log" tabindex="0"></pre></section>
+  <section class="panel"><h2>Runs and stops</h2><table><thead><tr><th>Time</th><th>What</th><th>Result</th></tr></thead><tbody id="results"></tbody></table></section>
+</div>
+</main>
+<script>
+{
+'use strict';
+const $=id=>document.getElementById(id);
+const uuid=n=>'0000'+n+'-0000-1000-8000-00805f9b34fb';
+const SERVICE=uuid('ffe1'),NOTIFY=uuid('ffe2'),WRITE=uuid('ffe3');
+const PING_MS=500,LOST_MS=1500,STOP_RETRY_MS=300,ACK_MS=1500;
+const STATES={BOOT:['Starting',''],READY:['Ready','Robot on its start position, facing the line? Press START.'],
+ RUNNING:['Running','STOP cuts every motor.'],ESTOP:['Stopping','Waiting until the motors stand still.'],
+ WAIT_RESUME:['Stopped','RESUME brings the arm in. The run then starts again from the start position.'],
+ RECOVERY:['Recovering','The arm is coming in. Keep clear.'],END:['Run over','Ready again in a moment.']};
+const STEPS=[['JOIN','Join line'],['SEEK','Find cube'],['PICK','Pick'],['TURN','Turn 180°'],['RETURN','Go back'],['ZONE','Line up'],['PLACE','Place']];
+const CUBE={W:'Water (blue)',E:'Energy (yellow)',M:'Materials (red)','-':'Unknown'};
+const REASON={STATE:'not possible in this state',SEQ:'damaged command',ARGS:'bad settings',UNKNOWN:'the robot does not know this command',NOT_READY:'the robot is not ready'};
+
+let device=null,tx=null,wanted=false,opening=false,buffer='',seq=0,queue=[],writing=false,lastRx=0,lost=false;
+let state='',runStart=0,runActive=false,step='',stepAt={},stopAt=0,stopSent=0,waiting=new Map(),outcome='',rows=[],savedRows=0,scanText='',armAt=null,holdTimer=0,inAsked=-1e9;
+
+const checksum=b=>[...b].reduce((x,c)=>x^c.charCodeAt(0),0).toString(16).toUpperCase().padStart(2,'0');
+const clock=()=>new Date().toLocaleTimeString('en-GB')+'.'+String(Date.now()%1000).padStart(3,'0');
+
+function log(kind,text){
+ rows.push([new Date().toISOString(),kind,text]);
+ const el=$('log'),end=el.scrollHeight-el.scrollTop-el.clientHeight<30;
+ el.append(clock()+'  '+text+'\n');
+ while(el.childNodes.length>400)el.firstChild.remove();
+ if(end)el.scrollTop=el.scrollHeight;
+}
+function note(text,bad){$('note').hidden=!text;$('note').textContent=text||'';$('note').className=bad?'bad':''}
+function result(what,text){
+ const tr=document.createElement('tr');
+ for(const v of [new Date().toLocaleTimeString('en-GB'),what,text]){const td=document.createElement('td');td.textContent=v;tr.append(td)}
+ $('results').prepend(tr);rows.push([new Date().toISOString(),'RESULT',what+': '+text]);
+}
+
+// One Bluetooth write at a time (the browser refuses two at once). STOP goes first in the queue.
+async function pump(){
+ if(writing)return;writing=true;
+ while(queue.length&&tx){
+  const bytes=queue.shift(),port=tx;
+  try{
+   for(let i=0;i<bytes.length;i+=20){
+    const part=bytes.slice(i,i+20);
+    if(port.properties.writeWithoutResponse)await port.writeValueWithoutResponse(part);else await port.writeValueWithResponse(part);
+   }
+  }catch(e){log('ERROR','Could not send: '+e.message)}
+ }
+ writing=false;
+}
+function send(name,...args){
+ const quiet=args[0]==='ARM_OUT'&&holdTimer;   // the repeats while Extend is held
+ if(!tx)return 0;
+ seq=seq%65535+1;
+ const body=[name,seq,...args].join(','),bytes=new TextEncoder().encode('$'+body+'*'+checksum(body)+'\n');
+ if(name==='STOP')queue=[bytes];else queue.push(bytes);
+ if(name!=='PING'){if(!quiet)log('SENT','> '+[name,...args].join(' '));if(name!=='STOP')waiting.set(seq,{name,at:performance.now()})}
+ pump();
+ return seq;
+}
+function stop(){
+ if(!tx){note('Not connected: switch the robot off by hand.',true);return}
+ if(state==='ESTOP'||state==='WAIT_RESUME'){send('STOP');return}   // already stopped: send it, but there is no time to measure
+ if(!stopAt)stopAt=performance.now();
+ stopSent=performance.now();send('STOP');
+}
+
+function receive(event){
+ buffer+=new TextDecoder().decode(event.target.value);
+ let i;
+ while((i=buffer.indexOf('\n'))>=0){
+  const m=/\$([^$*]*)\*([0-9A-Fa-f]{2})$/.exec(buffer.slice(0,i).trim());
+  buffer=buffer.slice(i+1);
+  if(m&&checksum(m[1])===m[2].toUpperCase()){lastRx=performance.now();frame(m[1])}
+ }
+ if(buffer.length>2000)buffer='';
+}
+function frame(body){
+ const f=body.split(',');
+ if(f[0]==='HB'){setState(f[3]);$('pos').textContent=f[2]==='-'?'-':f[2]+' cm';robotAt(f[2]==='-'?null:+f[2]);return}
+ if(f[0]==='ACK'){const n=+f[1];waiting.delete(n);return}
+ if(f[0]==='NAK'){const w=waiting.get(+f[1]);waiting.delete(+f[1]);const t=(w?w.name:'Command')+' refused: '+(REASON[f[2]]||f[2]);log('ROBOT',t);if(w)note(t+'.',true);return}
+ if(f[0]==='STATE'){log('ROBOT','State '+f[1]+(f[2]==='1'?' (motors locked)':''));setState(f[1]);return}
+ if(f[0]!=='EVT')return;
+ const v=f.slice(2).join(',');
+ if(f[1]==='STEP'){setStep(v);const s=STEPS.find(s=>s[0]===v);log('ROBOT','Step: '+(s?s[1]:v));}
+ else if(f[1]==='GYRO'){$('gyro').textContent={READY:'Ready',CALIBRATING:'Keep still',NOT_READY:'Not ready'}[v]||v;$('cal').className=v==='NOT_READY'?'need':'';$('cal').textContent=v==='CALIBRATING'?'Calibrating, keep the robot still':'Calibrate gyro';log('ROBOT','Gyro '+v)}
+ else if(f[1]==='US')$('us').textContent=+f[2]?f[2]+' cm':'Nothing';
+ else if(f[1]==='OBJ')log('SCAN','Ultrasonic: '+f[2]+', '+f[3]+' cm wide, '+f[4]+' cm away, '+f[5]+' echoes'+(f[6]==='-'?'':', at x = '+f[6]+' cm'));
+ else if(f[1]==='SCAN'){scanText='ultrasonic: '+f[3]+' echoes in '+f[2]+' readings'+(+f[3]?', nearest '+f[4]+' cm':'');log('SCAN','Scan ended, '+scanText)}
+ else if(f[1]==='PICK'){const c=CUBE[f[3]]||f[3],at=' at '+f[4]+' pulses';
+  log('ROBOT','Arm: '+({SAW:'saw '+c+at+', looking again',SURE:c+' confirmed'+at,LOST:c+' lost on the second look'+at+', going by the first sight',
+   CLOSE:'closing the jaws'+at,NONE:'saw no cube, closing all the same'+at,STUCK:'stuck or too slow'+at}[f[2]]||f[2]+at))}
+ else if(f[1]==='ARM'){armAt=+f[2];$('arm').textContent=f[2]+' of 1300 pulses out';$('jaws').textContent=f[3]+' % closed (counted)'}
+ else if(f[1]==='WHY'){log('ROBOT',v);note(v[0].toUpperCase()+v.slice(1)+'.')}
+ else if(f[1]==='RES_SEEN'){$('cube').textContent=CUBE[v]||v;log('ROBOT','Resource detected: '+(CUBE[v]||v))}
+ else if(f[1]==='RES_TAKEN'){$('cube').textContent=(CUBE[v]||v)+', held';log('ROBOT','Resource picked: '+(CUBE[v]||v))}
+ else if(f[1]==='TARGET')log('ROBOT','Target zone: '+v);
+ else if(f[1]==='RES_DEPOSITED'){$('cube').textContent='In '+v.toLowerCase();log('ROBOT','Resource placed in '+v)}
+ else if(f[1]==='AUTOTEST_DONE'){outcome='Done in '+v+' s'+(+v<120?'':' (over the limit)');log('ROBOT','Auto-test '+outcome)}
+ else if(f[1]==='AUTOTEST_FAILED'){outcome='Failed: '+v;log('ROBOT','Auto-test failed: '+v);note('Auto-test failed: '+v+'.'+(/cube/.test(v)&&scanText?' The '+scanText+'.':''),true)}
+ else log('ROBOT',body);
+}
+
+function setState(s){
+ if(!s)return;
+ if((s==='ESTOP'||s==='WAIT_RESUME')&&stopAt){
+  result('STOP','confirmed in '+Math.round(performance.now()-stopAt)+' ms');stopAt=0;
+ }
+ if(s===state)return;
+ const old=state;state=s;
+ if(s==='RUNNING'&&runActive);   // the link came back during the run
+ else if(s==='RUNNING'){runActive=true;runStart=performance.now();stepAt={};step='';outcome='';$('cube').textContent=$('us').textContent='-';scanText='';note('');drawSteps()}
+ else if(runActive&&s!=='RECOVERY'){
+  runActive=false;showTime();
+  if(s==='ESTOP'||s==='WAIT_RESUME')outcome='Stopped at '+((performance.now()-runStart)/1000).toFixed(1)+' s';
+  result('Auto-test',outcome||'Ended at the robot');
+ }
+ if(old==='WAIT_RESUME'||s==='ESTOP')note('');
+ paint();
+}
+function setStep(s){
+ if(s==='FAILED'){const n=STEPS.findIndex(x=>x[0]===step);if(n>=0)$('steps').children[n].className='bad';return}
+ if(s==='DONE')step='DONE';else{step=s;stepAt[s]=performance.now()}
+ drawSteps();
+}
+function drawSteps(){
+ const at=step==='DONE'?STEPS.length:STEPS.findIndex(s=>s[0]===step);
+ $('steps').replaceChildren(...STEPS.map(([k,label],i)=>{
+  const li=document.createElement('li'),b=document.createElement('b');
+  li.className=i<at?'done':i===at?'now':'';b.textContent=label;
+  li.append(b,stepAt[k]?((stepAt[k]-runStart)/1000).toFixed(1)+' s':'');return li;
+ }));
+}
+function showTime(){$('time').textContent=((performance.now()-runStart)/1000).toFixed(1)+' s'}
+function paint(){
+ const on=!!tx,s=STATES[state];
+ $('state').textContent=!on?(opening?'Connecting':'Offline'):s?s[0]:'Waiting';
+ $('hint').textContent=!on?(opening?'Choose the device named Makeblock_LE.':'Switch the robot on, then press Connect.'):s?s[1]:'Waiting for the robot to report.';
+ $('link').textContent=!on?(opening?'Connecting':'Not connected'):lost?'Link lost':'Connected';
+ $('link').className=!on?'':lost?'bad':'ok';
+ $('connect').textContent=wanted?'Disconnect':'Connect';
+ // No question box during a run: it would block the STOP keys.
+ $('connect').disabled=!navigator.bluetooth||(runActive&&on&&!lost);$('clear').disabled=runActive;
+ $('stop').disabled=!on;$('start').disabled=!on||state!=='READY';$('resume').disabled=!on||state!=='WAIT_RESUME';$('cal').disabled=!on||!['READY','WAIT_RESUME','END'].includes(state);
+ for(const b of document.querySelectorAll('[data-man]'))b.disabled=!on||lost||state!=='READY';
+ if($('out').disabled)release();
+}
+
+// The colony line from x = 0 to 130 cm: pick-up areas above, zones below (include/config.h).
+const X=cm=>cm*10;
+{
+ const deposits=[[20,40],[55,75],[90,110]],zones=[['Observation',20],['Habitat',42.5],['Farm',65],['Industry',87.5],['Recycling',110]];
+ $('track').innerHTML='<rect width="1300" height="250" rx="10" fill="#f4f7f9"/>'
+ +deposits.map(([a,b])=>`<rect x="${X(a)}" y="10" width="${X(b-a)}" height="78" fill="#dfe8ee" stroke="#9db0bd" stroke-width="2"/><text x="${X((a+b)/2)}" y="55" text-anchor="middle" font-size="22" fill="#4f6475">Pick-up</text>`).join('')
+ +'<path d="M0 132H1300" stroke="#172a3d" stroke-width="10"/>'
+ +zones.map(([n,c])=>`<rect x="${X(c-7.5)}" y="176" width="150" height="64" fill="${n==='Habitat'?'#cdeee4':'#fff'}" stroke="${n==='Habitat'?'#007865':'#9db0bd'}" stroke-width="${n==='Habitat'?5:2}"/><text x="${X(c)}" y="216" text-anchor="middle" font-size="22" fill="#172a3d">${n}</text>`).join('')
+ +'<g id="bot" visibility="hidden"><rect x="-75" y="97" width="150" height="70" rx="12" fill="#a4510e"/><text y="140" text-anchor="middle" font-size="24" font-weight="600" fill="#fff">Robot</text></g>';
+}
+function robotAt(x){const b=$('bot');if(x===null)return;b.setAttribute('visibility','visible');b.setAttribute('transform','translate('+X(Math.max(7,Math.min(123,x)))+' 0)')}
+
+async function open(){
+ opening=true;wanted=true;paint();
+ try{
+  if(!device){
+   device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Makeblock'}],optionalServices:[SERVICE]});
+   device.addEventListener('gattserverdisconnected',dropped);
+  }
+  const service=await (await device.gatt.connect()).getPrimaryService(SERVICE);
+  const rx=await service.getCharacteristic(NOTIFY),port=await service.getCharacteristic(WRITE);
+  rx.addEventListener('characteristicvaluechanged',receive);
+  await rx.startNotifications();
+  if(!wanted){device.gatt.disconnect();return}
+  buffer='';queue=[];state='';lost=false;lastRx=performance.now();tx=port;
+  log('LINK','Connected to '+device.name);note('');send('PING');
+ }catch(e){
+  log('ERROR','Connection: '+e.message);
+  if(tx===null&&wanted&&device&&device.reopening){opening=false;paint();setTimeout(()=>{if(wanted&&!tx&&!opening)open()},1000);return}
+  wanted=false;device=null;
+  if(e.name!=='NotFoundError')note('Could not connect: '+e.message+'. Close other apps connected to the robot (phone, other laptop), then try again.',true);
+ }finally{opening=false;paint()}
+}
+function dropped(){
+ if(!tx&&!wanted)return;
+ tx=null;queue=[];waiting.clear();stopAt=0;
+ log('LINK','Bluetooth disconnected');
+ state='';
+ if(wanted&&device){note('Link lost. STOP does not reach the robot: be ready to switch it off. Reconnecting.',true);device.reopening=true;open()}
+ paint();
+}
+function close(){wanted=false;if(runActive){runActive=false;result('Auto-test','disconnected, result unknown')}const d=device;device=null;tx=null;state='';if(d){d.reopening=false;if(d.gatt.connected)d.gatt.disconnect()}log('LINK','Disconnected');paint()}
+
+$('connect').onclick=()=>{
+ if(!wanted){open();return}
+ close();
+};
+$('stop').onclick=stop;
+$('start').onclick=()=>{note('');send('START')};
+$('resume').onclick=()=>send('RESUME');
+$('cal').onclick=()=>{note('Keep the robot still for 2 seconds.');send('CAL');setTimeout(()=>{if($('note').textContent.startsWith('Keep the robot'))note('')},3000)};
+// Arm and gripper by hand. Extend: 0.4 s pushes, sent again while the button is held.
+function release(){clearInterval(holdTimer);holdTimer=0}
+$('out').onpointerdown=e=>{
+ if(e.button||$('out').disabled)return;
+ release();note('');send('MAN','ARM_OUT');holdTimer=setInterval(()=>send('MAN','ARM_OUT'),250);
+};
+for(const n of ['pointerup','pointercancel','blur'])addEventListener(n,release);
+$('out').onpointerleave=release;
+for(const b of document.querySelectorAll('[data-man]'))b.onclick=e=>{
+ const a=b.dataset.man;
+ if(a==='ARM_OUT'&&e.detail)return;   // the mouse is handled above; this is the Enter key
+ if(a==='ARM_IN'&&(armAt===null||armAt<=60)&&performance.now()-inAsked>15000){   // one push is ~60 pulses
+  if(!confirm('The robot counts the arm as almost or fully in. Pushing it into its inner end damages it. Can you see that it is still out?'))return;
+  inAsked=performance.now();
+ }
+ if(a==='ARM_ZERO'&&!confirm('Is the arm fully in? If it is not, the robot will later push it past its outer limit.'))return;
+ if(a==='GRIP_ZERO'&&!confirm('Are the jaws fully closed? If they are not, Open will later push them past fully open.'))return;
+ note('');send('MAN',a);
+};
+$('save').onclick=()=>{
+ const csv='time,kind,text\n'+rows.map(r=>r.map(v=>'"'+v.replaceAll('"','""')+'"').join(',')).join('\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+ a.download='hmi-'+new Date().toISOString().slice(0,19).replaceAll(':','')+'.csv';a.click();URL.revokeObjectURL(a.href);savedRows=rows.length;
+};
+$('clear').onclick=()=>{
+ if(rows.length>savedRows&&!confirm('Clear the messages and the list of runs and stops? They have not been saved.'))return;
+ rows=[];savedRows=0;$('log').replaceChildren();$('results').replaceChildren();
+};
+addEventListener('keydown',e=>{if((e.code==='Space'||e.key==='Escape')&&tx){e.preventDefault();if(!e.repeat)stop()}},true);
+addEventListener('keyup',e=>{if(e.code==='Space'&&tx)e.preventDefault()},true);   // Space never presses a focused button
+addEventListener('beforeunload',e=>{if(runActive)e.preventDefault()});
+
+setInterval(()=>{if(tx)send('PING')},PING_MS);
+setInterval(()=>{   // STOP is sent again until the robot confirms it
+ if(tx&&stopAt&&performance.now()-stopSent>=STOP_RETRY_MS){stopSent=performance.now();send('STOP')}
+},50);
+setInterval(()=>{
+ if(runActive)showTime();
+ if(!tx)return;
+ const now=performance.now(),l=now-lastRx>LOST_MS;
+ if(l!==lost){lost=l;log('LINK',l?'Link lost: nothing from the robot for 1.5 s':'Link back');note(l?'Nothing from the robot for 1.5 s. Be ready to switch it off.':'',true);paint()}
+ for(const [n,w] of waiting)if(now-w.at>ACK_MS){waiting.delete(n);log('ERROR','No answer to '+w.name);note('No answer to '+w.name+'. Press it again.',true)}
+},100);
+if(!navigator.bluetooth){$('connect').disabled=true;note('This browser has no Web Bluetooth. Open this page in Edge or Chrome on a computer with Bluetooth.',true)}
+drawSteps();paint();
+}
+</script>
+</body>
+</html>
