@@ -44,8 +44,8 @@
 //   is numbered (#1, #2...) so a ruler result can be given for each.
 // Pick (src/core/pick.h, src/core/color_id.h): P on/off = after each cube line-up; 0 = pick NOW from
 //   where the robot stands. Arm IN to its inner end + jaws OPEN, arm OUT slowly until the colour sensor
-//   sees a cube colour (it stops and looks again, still), 3 cm more out (the sensor is ~3 cm ahead of
-//   the jaws' middle; X cycles 2/3/4/5 cm), jaws CLOSE, arm IN, then line following again
+//   sees a cube colour (it stops and looks again, still), 6.5 cm more out (the sensor is that far ahead of
+//   the jaws' middle; X cycles 4.5/5.5/6.5/7.5 cm), jaws CLOSE, arm IN, then line following again
 //   (after a cube stop). While it holds a cube, line following goes past other cubes.
 //   C = colour sensor live on/off.
 // Place (src/core/place.h): H = place the held cube NOW, from where the robot stands: arm OUT to
@@ -111,8 +111,11 @@
 #include "core/line_join.h"
 #include "core/line_turn.h"
 #include "core/pick.h"
+#include "core/side_search.h"
 #include "core/place.h"
 #include "core/autotest.h"
+#include "core/frame_text.h"
+#include "core/mission.h"
 #include "core/scan.h"
 #include "core/wheel_speed.h"
 #include "desk_io.h"
@@ -171,7 +174,7 @@ linefollow::LineJoin joiner;
 autotest::AutoTest autoTest;                           // the whole auto-test (A)
 bool     turnRequested     = false;
 bool     facingPickup      = true;                     // the gripper faces the pick-up areas (false: our colony)
-void cancelTurn() {                                    // the 180-deg turn and the start move
+void cancelTurn() {                                    // the 180-deg turn, and the start move
     turnRequested = false;
     lineTurn.cancel();
     joiner.cancel();
@@ -460,12 +463,23 @@ void printFollowResult(const __FlashStringHelper* why = nullptr) {
 }
 
 void endScan();
+void sendScanObject(const scan::Object& o);
+void sendScanEnd();
+void sendPick(const __FlashStringHelper* what, colorid::Colour c);
+void sendEvent(const __FlashStringHelper* name, const __FlashStringHelper* value);
+void sendSide(float offCm);
 void endStep(uint32_t now, const __FlashStringHelper* why);
-bool startPick(uint32_t now, bool follow);
+bool startPick(uint32_t now, bool follow, bool atCube = false);
 void cancelPick(const __FlashStringHelper* why);
 pick::Picker picker;
 place::Placer placer;
-bool armBusy() { return picker.active() || placer.active(); }   // a pick or a place drives the arm and jaws
+bool armHoming = false;             // the HMI brings the arm in, by the encoder (updateArmHome)
+sidesearch::SideSearch side;        // after a cube stop: looks for the cube with the colour sensor, along the line
+bool sideBroke = false;             // the last search was cut short: the auto-test stops, it must not just drive on
+colorid::Colour sideColour = colorid::Colour::None;   // the strongest reading of the side search
+long grabAt     = 0;                // after a side search that found the cube: the arm position to grip at, 0 = look for it
+bool pickArmOut = false;            // the next pick goes on from where the side search left the arm, jaws open
+bool armBusy() { return picker.active() || placer.active() || armHoming || side.active(); }   // something drives the arm by itself
 bool pickOn  = cfg::PICK_DEFAULT;   // P: pick after each cube line-up
 bool holding = false;               // the jaws hold a cube: line following goes past other cubes
 
@@ -583,6 +597,7 @@ void report(uint32_t now) {
 // One ultrasonic ping (same method as hw_ultrasonic). Returns cm, 0 = no echo or not plugged in.
 uint16_t usPings = 0, usEchoes = 0, usBusy = 0;   // this scan: pings, echoes, pings sent while the last one's
                                                   // answer had not ended yet (the sensor misses those)
+float usNearestCm = 0.0f;   // this scan: the closest echo (0: none)
 float usCm() {
     if (cfg::US_PORT == 0) return 0.0f;   // not plugged in: never drive a pin another part may use
     ++usPings;
@@ -595,8 +610,12 @@ float usCm() {
     digitalWrite(cfg::US_PIN, LOW);
     pinMode(cfg::US_PIN, INPUT);
     const uint32_t us = pulseIn(cfg::US_PIN, HIGH, cfg::US_TIMEOUT_US);
-    if (us > 0) ++usEchoes;
-    return us / 58.0f;
+    const float cm = us / 58.0f;
+    if (us > 0) {
+        ++usEchoes;
+        if (usNearestCm == 0.0f || cm < usNearestCm) usNearestCm = cm;
+    }
+    return cm;
 }
 
 // ---------- Cube scan while line following (o, src/core/scan.h) ----------
@@ -661,6 +680,7 @@ void beginScan(uint32_t now) {
     lastScanMs = now - cfg::SCAN_PERIOD_MS;   // first reading at once
     scanning   = true;
     usPings = usEchoes = usBusy = 0;
+    usNearestCm = 0.0f;
 }
 
 void printObject(uint32_t now, const scan::Object& o) {
@@ -695,6 +715,7 @@ void printObject(uint32_t now, const scan::Object& o) {
     out.print(F(" cm (a cube's core there: at most "));
     out.print(scan::cubeMaxAt(scanner.params(), o.dist), 1);
     out.print(F(" cm)"));
+    sendScanObject(o);
 }
 
 // Following has ended: an object still in view is reported as it was.
@@ -707,6 +728,7 @@ void endScan() {
     out.print(usEchoes);
     out.print(F(", sent while still busy "));
     out.println(usBusy);
+    sendScanEnd();
     if (scanner.flush()) {
         printObject(millis(), scanner.object());
         out.println(F(" - still in view when the robot stopped, not finished"));
@@ -772,7 +794,8 @@ bool updateScan(uint32_t now) {
 // 3. CHECK: the line-up again (turning on the spot can move the robot a little; usually 0 moves).
 // One Aligner does all three, in cm (1, 3) or degrees (2). Plain PWM, NOT the wheel speed control:
 // its trims are learned for line following, and these short slow moves would teach it wrong ones.
-enum class Step : uint8_t { None, LineUp, Turn, Check, Zone };   // Zone: the auto-test's last cm to Habitat
+enum class Step : uint8_t { None, LineUp, Turn, Check, Zone, Nudge };   // Nudge: back to the cube's middle while the arm goes out
+// Zone: the auto-test's last cm to Habitat
 align::Aligner mover;
 Step         step            = Step::None;
 bool         alignOn         = cfg::ALIGN_DEFAULT;        // j switches the whole thing
@@ -848,7 +871,7 @@ void stepDrive(int16_t req) {
     const int16_t left = step == Step::Turn ? -req : req;
     pwm[0] = left * wheelSign[0];
     pwm[1] = req * wheelSign[1];
-    pwm[2] = 0;   // the arm stays off while the wheels drive
+    if (step != Step::Nudge) pwm[2] = 0;   // the arm stays off while the wheels drive
     applyPwm();
 }
 
@@ -894,11 +917,11 @@ void finishCube(uint32_t now) {
     out.print(cubeStops);
     out.println(F(": +1.0\" (or -)"));
     if (!pickOn) return;
-    if (!lineUpOk) {
+    if (!lineUpOk && !pickArmOut) {
         out.println(F("# pick: skipped, the line-up did not end DONE (0 picks from here anyway)"));
         return;
     }
-    startPick(now, !autoTest.active());   // the auto-test turns round instead of following on
+    startPick(now, !autoTest.active(), true);   // the auto-test turns round instead of following on
 }
 
 void endStep(uint32_t now, const __FlashStringHelper* why);
@@ -916,6 +939,13 @@ void startTurn(uint32_t now) {
         return;
     }
     const float off   = straightenHeading() - lineDir;             // + = pointing left of the line
+    if (off <= cfg::STRAIGHTEN_MIN_DEG && off >= -cfg::STRAIGHTEN_MIN_DEG) {
+        out.print(F("# straighten: not needed, only "));
+        out.print(off, 1);
+        out.println(F(" deg off (+ = left)"));
+        finishCube(now);
+        return;
+    }
     const float ahead = -cubeDist * off * (3.14159265f / 180.0f);  // jaws' shift at the cube, + = ahead
     out.print(F("# straighten ("));
     out.print(lineDirGyro ? F("IMU") : F("encoders"));
@@ -994,12 +1024,14 @@ void endStep(uint32_t now, const __FlashStringHelper* why) {
     out.print(mover.pwm());
     out.println(')');
     if (!turn) lineUpOk = done;
-    if (s == Step::Zone) return;   // updateAuto() goes on
+    if (s == Step::Zone || s == Step::Nudge) return;   // updateAuto() goes on; the pick is already running
     // What comes next
     if (s == Step::LineUp && done && straightenOn) startTurn(now);
     else if (s == Step::Turn) startCheck(now);   // even after a failed turn: put x right again
     else finishCube(now);
 }
+
+bool startSide(uint32_t now);
 
 // A CUBE has stopped line following: start the line-up (then turn back to the IMU heading logged
 // at the cube's centre, and check).
@@ -1010,6 +1042,8 @@ void startAfterCube(uint32_t now, const scan::Object& o) {
     lineDir     = o.centerHeading;
     lineDirGyro = gyroRun && gyroFresh(now);
     lineDirOk   = true;
+    sideBroke   = false;
+    if (pickOn && startSide(now)) return;   // false: no gyro or colour sensor, then line up where the ultrasonic heard it
     const long walkedPulses = static_cast<long>((alignX() - cubeX) / cfg::DRIVE_CM_PER_PULSE + 0.5f);
     beginStep(now, Step::LineUp, cubeX + cfg::GRIP_BEHIND_US_CM);
     out.print(F("# cube stop #"));
@@ -1112,7 +1146,7 @@ linefollow::Params followParams() {
 
 // rolling: the start move hands over with the wheels turning. Nothing long may be printed then: 500
 // characters block the program 50-100 ms, and the robot keeps turning meanwhile (15 Dec). onStripe: no search.
-void startFollow(uint32_t now, bool rolling = false, bool onStripe = false) {
+void startFollow(uint32_t now, bool rolling = false, bool onStripe = false, bool farSide = false) {
     if (running) stopAll(now, F("line following starts"));
     lineTurn.cancel();
     gyroRun = gyroFresh(now);
@@ -1122,7 +1156,7 @@ void startFollow(uint32_t now, bool rolling = false, bool onStripe = false) {
     followEnc0[1]  = readPulses(1);
     followHeading0 = headingDeg;
     follower.start(now, followEnc0[0], followEnc0[1], headingDeg);
-    if (onStripe) follower.startOn(now, linefollow::Edge::LineUnderLeftEye, headingDeg);
+    if (onStripe) follower.startOn(now, linefollow::Edge::LineUnderLeftEye, headingDeg, farSide);
     lastFollowMs      = now - cfg::FOLLOW_PERIOD_MS;   // first update at once
     lastFollowPrintMs = now;
     lastPhase         = linefollow::Phase::Search;
@@ -1205,7 +1239,6 @@ const __FlashStringHelper* turnStateName(linefollow::LineTurn::State s) {
         case State::Brake:   return F("BRAKE");
         case State::Spin:    return F("SPIN");
         case State::Verify:  return F("VERIFY");
-        case State::Back:    return F("BACK");
         case State::Aligned: return F("ALIGNED");
         case State::Missed:  return F("MISSED");
         case State::Fault:   return F("FAULT");
@@ -1261,8 +1294,8 @@ void updateFollow(uint32_t now) {
                 out.println(lineTurn.angle(headingDeg), 1);
             }
             if (lineTurn.state() == State::Aligned) {
-                out.print(F("# 180-deg turn DONE: left eye back on stripe, steps back onto it: "));
-                out.println(lineTurn.backs());
+                out.println(lineTurn.rolledPast() ? F("# 180-deg turn DONE: rolled a little past the stripe, following steers back")
+                                                  : F("# 180-deg turn DONE: left eye back on stripe"));
             }
             else if (lineTurn.state() == State::Fault) out.println(F("# 180-deg turn FAILED: sensor fault, stall or timeout"));
             else out.println(F("# 180-deg turn MISSED: stripe not confirmed in window"));
@@ -1502,8 +1535,19 @@ void gripFull(bool close, uint32_t now) {
              static_cast<uint16_t>(ms), now);
 }
 
+// J: the jaws are fully closed now (looked at by hand): the count starts again from there. Nothing moves.
+void setJawsClosed(uint32_t now) {
+    cancelPick(F("jaws zero"));
+    gripStop();
+    gripCount();
+    gripShutMs = cfg::GRIP_TRAVEL_MS;
+    holding    = false;
+    out.print(F("# gripper: taken as fully CLOSED now. Only press J when it really is"));
+    desk::endReply(now);
+}
+
 void updateGrip(uint32_t now) {
-    if (armBusy()) return;   // the pick / place times the jaws itself
+    if (picker.active() || placer.active() || side.active()) return;   // they time the jaws themselves
     if (gripPwmNow != 0 && static_cast<int32_t>(now - gripStopMs) >= 0) {
         gripRun(0);
         out.print(F("# gripper push done, "));
@@ -1645,6 +1689,7 @@ void ledBaseReset() {
 // While the engine runs: wait for VALID, read the finished measurement, switch the LEDs and
 // restart the 160 ms integration from zero for the next one. Pairs each reading with the one
 // before it (pure ON minus pure OFF) and returns true with the classified colour.
+float ledCubeC = 0.0f;   // the last reading: light back from the cube, 0 = no cube colour
 bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
     if (now - lastPollMs < cfg::COLOR_POLL_MS) return false;
     lastPollMs = now;
@@ -1706,7 +1751,7 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
     }
     // The first good readings (pick: once the arm is out a little; C live: at once) = the background.
     bool baseReading = false;
-    const bool wantBase = picker.wantsColour() ? picker.arm() >= cfg::PICK_LOOK_FROM_PULSES : colourLive;
+    const bool wantBase = side.active() ? side.wantsBase() : picker.wantsColour() ? picker.arm() >= cfg::PICK_LOOK_FROM_PULSES : colourLive;
     if (wantBase && ledBaseN < cfg::COLOR_BASE_READINGS && trusted && !sat) {
         for (uint8_t i = 0; i < 4; ++i) ledBase[i] += d[i] / cfg::COLOR_BASE_READINGS;
         ++ledBaseN;
@@ -1754,6 +1799,7 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
     out.print(on[3]);
     out.print(',');
     out.println(off[3]);
+    ledCubeC = colour != colorid::Colour::None ? r.cubeC : 0.0f;
     return true;
 }
 
@@ -1764,20 +1810,25 @@ void printColourHeader() {
 
 // Every loop: the engine runs while the pick looks for the cube, or C live is on.
 void updateColour(uint32_t now) {
-    const bool want = colourOk && (colourLive || picker.wantsColour());
+    const bool want = colourOk && (colourLive || picker.wantsColour() || side.active());
     if (want && !ledEngine) ledEngineStart(now);
     if (!want && ledEngine) ledEngineStop();
     if (!ledEngine) return;
     colorid::Colour c = colorid::Colour::None;
-    if (ledEngineStep(now, c) && picker.wantsColour()) picker.colour(c, now);
+    if (!ledEngineStep(now, c)) return;
+    if (picker.wantsColour()) picker.colour(c, now);
+    if (side.active()) {
+        if (ledCubeC > side.strongest()) sideColour = c;
+        side.reading(ledCubeC, alignX());
+    }
 }
 
 // ---------- Pick a cube (0 now, P after each cube line-up, src/core/pick.h) ----------
 bool        pickFollow      = false;   // this pick began after a cube stop: follow the line on after it
 uint8_t     extraIdx        = cfg::PICK_EXTRA_DEFAULT;
 
-long extraPulses() {   // cfg::PICK_EXTRA_CM in arm encoder pulses (the pulses per cm are a guess)
-    return static_cast<long>(cfg::PICK_EXTRA_CM[extraIdx] * cfg::PICK_PULSES_PER_CM_GUESS + 0.5f);
+long extraPulses() {   // cfg::PICK_EXTRA_CM in arm encoder pulses (measured: cfg::ARM_PULSES_PER_CM)
+    return static_cast<long>(cfg::PICK_EXTRA_CM[extraIdx] * cfg::ARM_PULSES_PER_CM + 0.5f);
 }
 
 void printExtra() {   // "3.0 cm (168 pulses)"
@@ -1810,6 +1861,8 @@ pick::Params pickParams() {
     p.stuckMs     = cfg::PICK_STUCK_MS;
     p.confirmMs   = cfg::PICK_CONFIRM_MS;
     p.phaseMaxMs  = cfg::PICK_PHASE_MAX_MS;
+    p.fastPwm     = cfg::ARM_FAST_PWM;
+    p.slowPulses  = cfg::ARM_SLOW_PULSES;
     return p;
 }
 
@@ -1870,6 +1923,7 @@ void reachYawStop() {
 // Gentle immediate IMU orientation correction while the arm is extending (REACH / EXTRA).
 // Uses short micro-pulses with a settle pause so it corrects Z-twist without swaying left/right.
 void updateReachYaw(uint32_t now, pick::Phase ph) {
+    if (!cfg::PICK_YAW_HOLD) return;   // the wheels stay off while the arm works
     if (ph == pick::Phase::Reach && !reachYawActive) {
         reachHeading   = headingDeg;
         reachYawActive = gyroFresh(now);
@@ -1906,28 +1960,40 @@ void updateReachYaw(uint32_t now, pick::Phase ph) {
     }
 }
 
-bool startPick(uint32_t now, bool follow) {
+bool startPick(uint32_t now, bool follow, bool atCube) {   // atCube: after a cube stop, cubeDist is this cube's
     if (!colourOk) colourOk = colourInit();
     if (!colourOk) {
         out.println(F("# pick: NOT started, the colour sensor does not answer (it is what finds the cube)"));
         return false;
     }
     stopAll(now, F("pick starts"));
-    picker.setParams(pickParams());
+    const bool armOut = pickArmOut;   // after a side search: jaws open, arm just short of the cube, background known
+    pickArmOut = false;
+    const long target = armOut ? grabAt : 0;
+    grabAt = 0;
+    pick::Params pp = pickParams();
+    // The ultrasonic has just heard the cube: up to here there is none, so the jaws open while the arm goes out.
+    if (atCube && !armOut) pp.clearPulses = static_cast<long>((cubeDist - cfg::SIDE_TIPS_SHORT_CM + cfg::SIDE_SENSOR_AHEAD_OF_TIPS_CM
+                                                              - cfg::SIDE_SENSOR_AHEAD_OF_US_CM) * cfg::ARM_PULSES_PER_CM);
+    if (pp.clearPulses > pp.maxPulses) pp.clearPulses = pp.maxPulses;
+    if (armOut) pp.confirmMs = 0;      // it has just been seen: no second wait
+    picker.setParams(pp);
     gripCount();   // the count up to now
-    picker.start(armPos(), now, static_cast<uint16_t>(gripShutMs));
+    if (target > 0) picker.grab(armPos(), now, target, sideColour);
+    else            picker.start(armPos(), now, static_cast<uint16_t>(gripShutMs), armOut);
     pickFollow      = follow;
     pickStartMs     = now;
     lastPickMs      = now;
     lastPickPrintMs = now;
-    lastPickPhase   = picker.phase();
-    ledBaseReset();
+    lastPickPhase   = target > 0 ? pick::Phase::Reach : picker.phase();   // so that its EXTRA is reported
+    if (!armOut) ledBaseReset();
     closeAt         = 0;
     armPwmNow       = 0;
     reachYawActive  = false;
     reachYawStop();
     if (holding) out.println(F("# (the jaws open first: the cube they hold drops)"));
     holding = false;
+    if (target > 0) return true;   // updatePick() says where it goes
     out.print(F("# pick: "));
     printJaws();
     out.println(gripShutMs > 0 ? F(": opening them by that much") : F(": not opening them"));
@@ -1942,7 +2008,11 @@ bool startPick(uint32_t now, bool follow) {
     return true;
 }
 
-void cancelPick(const __FlashStringHelper* why) {   // a pick or a place
+void cancelPick(const __FlashStringHelper* why) {   // a pick, a place or the arm coming in
+    if (armHoming) {
+        armHoming = false;
+        armOff();
+    }
     if (placer.active()) {
         placer.stop();
         armOff();
@@ -1954,6 +2024,21 @@ void cancelPick(const __FlashStringHelper* why) {   // a pick or a place
         out.print(F("), arm left at "));
         out.print(armPos());
         out.println(F(" pulses: e brings it in"));
+        return;
+    }
+    pickArmOut = false;
+    if (side.active()) {
+        side.stop();
+        sideBroke = true;
+        if (autoTest.active()) sendEvent(F("WHY"), why);
+        armOff();
+        gripRun(0);
+        stopSpeedCtl();
+        pwm[0] = pwm[1] = 0;
+        applyPwm();
+        out.print(F("# side search stopped ("));
+        out.print(why);
+        out.println(F("): e brings the arm in"));
         return;
     }
     if (!picker.active()) return;
@@ -2007,6 +2092,10 @@ void endPick(uint32_t now) {
     out.print(picker.endAt());
     out.print(F(" pulses"));
     out.println(F(". g follows on, 0 tries again"));
+    if (picker.gripped()) {   // nothing can tell: go on as if they hold one
+        holding = true;
+        out.println(F("# the jaws closed blind: taken as HOLDING a cube"));
+    }
 }
 
 // The arm for a pick or a place: + = OUT, soft start (cfg::PICK_ARM_RAMP_PWM), stops at once.
@@ -2039,9 +2128,7 @@ void updatePick(uint32_t now) {
     if (ph != lastPickPhase) {
         switch (ph) {
             case pick::Phase::Reach:
-                out.println(lastPickPhase == pick::Phase::Confirm
-                                ? F("# pick: no cube colour this time (a glimpse): reaching on")
-                                : F("# pick: arm in, jaws open: reaching OUT, looking for a cube colour"));
+                out.println(F("# pick: arm in, jaws open: reaching OUT, looking for a cube colour"));
                 break;
             case pick::Phase::Confirm:
                 out.print(F("# pick: saw "));
@@ -2049,34 +2136,40 @@ void updatePick(uint32_t now) {
                 out.print(F(" at "));
                 out.print(picker.arm());
                 out.println(F(" pulses: arm stopped, looking again"));
+                sendPick(F("SAW"), picker.first());
                 break;
             case pick::Phase::Extra:
                 out.print(F("# pick: "));
                 out.print(colourName(picker.seen()));
-                out.print(F(" cube confirmed at "));
+                out.print(picker.unsure() ? F(" cube LOST on the second look, going by the first sight at ")
+                                          : F(" cube confirmed at "));
                 out.print(picker.seenAt());
                 out.print(F(" pulses: going on to "));
                 out.print(picker.target());
                 out.println(picker.capped() ? F(" (cut at the OUT limit: the jaws will end SHORT of the cube; "
                                                 "it is too far out for the arm)")
                                             : F(""));
+                sendPick(picker.unsure() ? F("LOST") : F("SURE"), picker.seen());
                 break;
             case pick::Phase::Close:
                 closeAt = picker.arm();
+                if (picker.why() != pick::Why::None) {
+                    out.print(F("# pick: "));
+                    out.print(pickWhy(picker.why()));
+                    out.println(F(". Closing the jaws all the same, they may be round it"));
+                    sendPick(picker.why() == pick::Why::NoCube ? F("NONE") : F("STUCK"), colorid::Colour::None);
+                }
                 out.print(F("# pick: closing the jaws at "));
                 out.print(closeAt);
                 out.println(picker.extraShort() ? F(" pulses (the arm stopped short of its target: blocked?)")
                                                 : F(" pulses"));
+                sendPick(F("CLOSE"), picker.seen());
                 break;
             case pick::Phase::Retract:
-                if (picker.why() == pick::Why::None) {
+                {
                     // The jaws stopped on the cube and squeezed it: count them where they touch it.
                     if (gripShutMs > cfg::GRIP_TOUCH_CUBE_MS) gripShutMs = cfg::GRIP_TOUCH_CUBE_MS;
                     out.println(F("# pick: jaws closed, arm IN"));
-                } else {
-                    out.print(F("# pick: "));
-                    out.print(pickWhy(picker.why()));
-                    out.println(F(". Arm IN first"));
                 }
                 break;
             default:
@@ -2096,6 +2189,134 @@ void updatePick(uint32_t now) {
     lastPickPhase = ph;
 }
 
+// ---------- Side search: the colour sensor finds where the cube really is (src/core/side_search.h) ----------
+uint32_t          lastSideMs = 0;
+sidesearch::Phase lastSidePhase = sidesearch::Phase::Idle;
+
+bool startSide(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasonic
+    if (!colourOk) colourOk = colourInit();
+    if (!colourOk || !gyroFresh(now)) {
+        out.println(F("# side search skipped: it needs the colour sensor and the gyro"));
+        return false;
+    }
+    const float x = cubeX + cfg::GRIP_BEHIND_US_CM;   // here the jaws are level with the place the ultrasonic gave
+    const float outCm = cubeDist + cfg::SIDE_SENSOR_AHEAD_OF_TIPS_CM - cfg::SIDE_SENSOR_AHEAD_OF_US_CM;
+    sidesearch::Params p;
+    p.farX      = x + sidesearch::farAhead(cubeDist, cfg::DEPOSIT_NEAR_US_CM, cfg::DEPOSIT_FAR_US_CM,
+                                           cfg::SIDE_AHEAD_NEAR_CM, cfg::SIDE_AHEAD_FAR_CM);
+    p.moreCm    = cfg::SIDE_MORE_CM;
+    p.rise      = cfg::SIDE_RISE;
+    p.flatFrom  = cfg::SIDE_FLAT_FROM;
+    p.slowCm    = cfg::SIDE_SLOW_CM;
+    p.nearX     = x - cfg::SIDE_BEHIND_CM;
+    p.armPulses    = static_cast<long>((outCm - cfg::SIDE_TIPS_SHORT_CM) * cfg::ARM_PULSES_PER_CM);
+    p.closerPulses = static_cast<long>((outCm - cfg::SIDE_TIPS_SHORT_2_CM) * cfg::ARM_PULSES_PER_CM);
+    const long most = cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES - 2 * cfg::PICK_LIMIT_MARGIN;
+    const long least = cfg::ARM_IN_STOP_PULSES;
+    if (p.armPulses > most)  p.armPulses = most;
+    if (p.closerPulses > most) p.closerPulses = most;
+    if (p.armPulses < least) p.armPulses = least;
+    p.baseFrom = p.armPulses < cfg::PICK_LOOK_FROM_PULSES ? p.armPulses : cfg::PICK_LOOK_FROM_PULSES;
+    gripCount();
+    p.openMs  = static_cast<uint16_t>(gripShutMs);
+    p.phaseMaxMs = cfg::PICK_PHASE_MAX_MS;
+    p.goPwm   = cfg::SIDE_GO_PWM;
+    p.backPwm = cfg::SIDE_BACK_PWM;
+    p.armPwm  = cfg::PICK_REACH_PWM;
+    p.armFastPwm    = cfg::ARM_FAST_PWM;
+    p.armSlowPulses = cfg::ARM_SLOW_PULSES;
+    p.gripPwm = cfg::HW_GRIP_PWM;
+    ledBaseReset();
+    armPwmNow = 0;
+    holding   = false;
+    grabAt    = 0;
+    sideColour = colorid::Colour::None;
+    sideBroke = false;
+    side.start(p, now);
+    lastSideMs    = now;
+    lastSidePhase = side.phase();
+    out.print(F("# side search: cube heard at x = "));
+    out.print(cubeX, 1);
+    out.print(F(", "));
+    out.print(cubeDist, 1);
+    out.print(F(" cm away. Arm out to "));
+    out.print(p.armPulses);
+    out.println(F(" pulses, on to the far end, then slowly back. s or space stops"));
+    return true;
+}
+
+void updateSide(uint32_t now) {
+    if (!side.active() || now - lastSideMs < cfg::PICK_PERIOD_MS) return;
+    lastSideMs = now;
+    if (!imuOk || !calibrated || now - lastImuMs > cfg::SIDE_GYRO_GAP_MS) return cancelPick(F("the gyro does not answer"));
+    const sidesearch::Out o = side.update(alignX(), armPos(), ledBaseN >= cfg::COLOR_BASE_READINGS, now);
+    armDrive(o.arm);
+    const int16_t g = o.grip * cfg::GRIP_CLOSE_SIGN;
+    if (g != gripPwmNow) gripRun(g);
+    if (o.wheels != 0) {
+        const float ref = lineDirGyro ? lineDir : headingDeg;
+        float c = cfg::SIDE_HEADING_KP * (ref - headingDeg);   // + = has to turn left
+        if (c >  cfg::SIDE_HEADING_LIMIT) c =  cfg::SIDE_HEADING_LIMIT;
+        if (c < -cfg::SIDE_HEADING_LIMIT) c = -cfg::SIDE_HEADING_LIMIT;
+        const int16_t d = static_cast<int16_t>(c);
+        driveWheels(o.wheels - d, o.wheels + d, now);
+    } else if (ctlActive || pwm[0] || pwm[1]) {
+        stopSpeedCtl();
+        pwm[0] = pwm[1] = 0;
+        applyPwm();
+    }
+    const sidesearch::Phase ph = side.phase();
+    if (ph == lastSidePhase) return;
+    const bool lookedBack = lastSidePhase == sidesearch::Phase::Back;
+    lastSidePhase = ph;
+    if (ph == sidesearch::Phase::Back) out.println(F("# side search: slowly back"));
+    if (ph == sidesearch::Phase::Closer) out.println(F("# side search: nothing seen, so nearly straight: arm closer, slowly forward"));
+    if (ph == sidesearch::Phase::Forth && lookedBack) out.println(F("# side search: falling from the start, so the cube is farther ahead: forward"));
+    if (side.active()) return;
+    if (ph == sidesearch::Phase::Failed) {
+        out.println(F("# side search FAILED: a step took too long (arm, wheels or colour sensor). e brings the arm in"));
+        sendEvent(F("WHY"), F("side search: a step took too long"));
+        sideBroke = true;
+        return;
+    }
+    const float heard = cubeX + cfg::GRIP_BEHIND_US_CM;
+    float target = heard;
+    if (ph == sidesearch::Phase::Done) {
+        target = side.centre();
+        const float deep = sidesearch::depth(cubeDist, cfg::SIDE_HALF_CUBE_CM, target - heard);   // from the ultrasonic
+        grabAt = static_cast<long>((deep - cfg::SIDE_GRAB_SHORT_CM + cfg::SIDE_SENSOR_AHEAD_OF_JAWS_CM
+                                    - cfg::SIDE_SENSOR_AHEAD_OF_US_CM) * cfg::ARM_PULSES_PER_CM);
+        out.print(F("# side search: cube's middle is "));
+        out.print(target < heard ? heard - target : target - heard, 1);
+        out.print(target < heard ? F(" cm BEFORE") : F(" cm AFTER"));
+        out.print(F(" where the ultrasonic heard it ("));
+        out.print(side.readings());
+        out.print(F(" readings, strongest "));
+        out.print(side.strongest(), 0);
+        out.print(F("), "));
+        out.print(side.peakAfter(), 1);
+        out.print(F(" cm after the start of look "));
+        out.print(side.looks());
+        out.println(F(". Going there, then the pick"));
+        sendSide(target - heard);
+    } else {
+        out.println(F("# side search: no cube colour. Lining up where the ultrasonic heard it, then the pick"));
+        sendEvent(F("WHY"), F("side search: no colour seen. Normal pick"));
+    }
+    cubeX      = target - cfg::GRIP_BEHIND_US_CM;
+    pickArmOut = true;
+    if (ph == sidesearch::Phase::Done) {   // in front of the cube: the arm goes out now
+        const float past = alignX() - target;
+        lineUpOk = true;
+        finishCube(now);
+        if (past > cfg::SIDE_LINEUP_MIN_CM || past < -cfg::SIDE_LINEUP_MIN_CM) beginStep(now, Step::Nudge, target);
+        return;
+    }
+    beginStep(now, Step::Check, target);
+    printStepLine(now, stepPos(), 0);
+    if (!mover.active()) endStep(now, nullptr);
+}
+
 // ---------- Place (H): arm out to the Habitat distance, let the cube go, arm in (src/core/place.h) ----------
 uint32_t     placeStartMs = 0;
 place::Phase lastPlacePhase = place::Phase::Idle;
@@ -2104,7 +2325,6 @@ const __FlashStringHelper* placePhaseName(place::Phase p) {
     switch (p) {
         case place::Phase::Out:     return F("OUT");
         case place::Phase::Settle:  return F("SETTLE");
-        case place::Phase::Open:    return F("OPEN");
         case place::Phase::Retract: return F("RETRACT");
         case place::Phase::Close:   return F("CLOSE");
         case place::Phase::Done:    return F("DONE");
@@ -2132,6 +2352,9 @@ bool startPlace(uint32_t now) {
     p.inPwm       = cfg::ARM_IN_PWM;
     p.gripPwm     = cfg::HW_GRIP_PWM;
     p.outPulses   = cfg::PLACE_ARM_PULSES;
+    p.openPulses  = static_cast<long>(cfg::PLACE_OPEN_CM * cfg::ARM_PULSES_PER_CM);
+    p.fastPwm     = cfg::ARM_FAST_PWM;
+    p.slowPulses  = cfg::ARM_SLOW_PULSES;
     p.inPulses    = cfg::ARM_IN_STOP_PULSES + cfg::PICK_LIMIT_MARGIN;
     p.settleMs    = cfg::PLACE_SETTLE_MS;
     p.closeMs     = cfg::GRIP_TRAVEL_MS;   // after opening, the count is 0 = open
@@ -2150,9 +2373,9 @@ bool startPlace(uint32_t now) {
     out.print(armPos());
     out.print(F(" to "));
     out.print(cfg::PLACE_ARM_PULSES);
-    out.print(F(" pulses, then jaws OPEN for "));
-    out.print(gripShutMs);
-    out.println(F(" ms, arm IN, jaws CLOSE. s or space stops"));
+    out.print(F(" pulses, then arm IN, jaws OPEN for its first "));
+    out.print(cfg::PLACE_OPEN_CM, 1);
+    out.println(F(" cm, then CLOSE. s or space stops"));
     out.println(F("# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)"));
     return true;
 }
@@ -2207,8 +2430,75 @@ void updatePlace(uint32_t now) {
     if (!placer.active()) endPlace(now);
 }
 
+// ---------- HMI frames (docs/hmi_protocol.md): what the robot reports ----------
+// Text from flash into a frame; a comma would split the field.
+proto::Text& addF(proto::Text& t, const __FlashStringHelper* s) {
+    const char* p = reinterpret_cast<const char*>(s);
+    for (char c; (c = pgm_read_byte(p)) != 0; ++p) t.add(c == ',' ? ';' : c);
+    return t;
+}
+
+void sendEvent(const __FlashStringHelper* name, const __FlashStringHelper* value) {
+    proto::Text t;
+    addF(t.add("EVT,"), name).add(',');
+    addF(t, value);
+    desk::frame(t.buf);
+}
+
+// What the ultrasonic found, for the HMI's log: without it a run over Bluetooth only says "no cube".
+proto::Text& addCm(proto::Text& t, float cm) { return t.fixed(static_cast<uint32_t>(cm < 0.0f ? 0.0f : cm * 10.0f + 0.5f), 10, 1); }
+
+// + = farther along the line than heard. Short: the longer text of 17 Dec (64 bytes as a frame) never reached the page.
+void sendSide(float offCm) {
+    proto::Text t;
+    t.add("EVT,WHY,cube ");
+    addCm(t, offCm < 0.0f ? -offCm : offCm);
+    addF(t, offCm < 0.0f ? F(" cm behind") : F(" cm ahead"));
+    addF(t, F("; look ")).add(static_cast<uint32_t>(side.looks()));
+    addCm(addF(t, F(" peak after ")), side.peakAfter());
+    desk::frame(t.buf);
+}
+
+void sendScanObject(const scan::Object& o) {   // EVT,OBJ,<kind>,<width>,<distance>,<echoes>,<x on the line or ->
+    proto::Text t;
+    addF(t.add("EVT,OBJ,"), kindName(o.kind)).add(',');
+    addCm(t, o.width).add(',');
+    addCm(t, o.dist).add(',').add(static_cast<uint32_t>(o.readings)).add(',');
+    const float d = travelledCm();
+    if (autoTest.active()) addCm(t, autoTest.cubeX(d, d - scanX0 - o.centre()));
+    else                   t.add('-');
+    desk::frame(t.buf);
+}
+
+void sendScanEnd() {   // EVT,SCAN,<pings>,<echoes>,<nearest echo cm, 0.0 = none>
+    proto::Text t;
+    t.add("EVT,SCAN,").add(static_cast<uint32_t>(usPings)).add(',').add(static_cast<uint32_t>(usEchoes)).add(',');
+    addCm(t, usNearestCm);
+    desk::frame(t.buf);
+}
+
+const __FlashStringHelper* resourceCode(colorid::Colour c) {   // W water, E energy, M materials
+    switch (c) {
+        case colorid::Colour::Blue:   return F("W");
+        case colorid::Colour::Yellow: return F("E");
+        case colorid::Colour::Red:    return F("M");
+        case colorid::Colour::None:   break;
+    }
+    return F("-");
+}
+
+// EVT,PICK,<what>,<colour>,<arm pulses>: SAW, then SURE or LOST (second look), CLOSE; or NONE / STUCK.
+void sendPick(const __FlashStringHelper* what, colorid::Colour c) {
+    const long a = armPos();
+    proto::Text t;
+    addF(t.add("EVT,PICK,"), what).add(',');
+    addF(t, resourceCode(c)).add(',').add(static_cast<uint32_t>(a < 0 ? 0 : a));
+    desk::frame(t.buf);
+}
+
 // ---------- The whole auto-test (A): src/core/autotest.h says what comes next ----------
 uint32_t autoStartMs = 0;
+bool     resSeenSent = false;
 
 const __FlashStringHelper* autoStepName(autotest::Step s) {
     using S = autotest::Step;
@@ -2226,6 +2516,22 @@ const __FlashStringHelper* autoStepName(autotest::Step s) {
     }
 }
 
+const __FlashStringHelper* autoStepCode(autotest::Step s) {
+    using S = autotest::Step;
+    switch (s) {
+        case S::Join:   return F("JOIN");
+        case S::Seek:   return F("SEEK");
+        case S::Pick:   return F("PICK");
+        case S::Turn:   return F("TURN");
+        case S::Return: return F("RETURN");
+        case S::Zone:   return F("ZONE");
+        case S::Place:  return F("PLACE");
+        case S::Done:   return F("DONE");
+        case S::Failed: return F("FAILED");
+        default:        return F("IDLE");
+    }
+}
+
 // "# AUTO 12.3 s: SEEK the cube, axle at x = 31.3". Short: the wheels may be turning.
 void printAuto(uint32_t now) {
     out.print(F("# AUTO "));
@@ -2234,6 +2540,7 @@ void printAuto(uint32_t now) {
     out.print(autoStepName(autoTest.step()));
     out.print(F(", axle at x = "));
     out.println(autoTest.x(travelledCm()), 1);
+    sendEvent(F("STEP"), autoStepCode(autoTest.step()));
 }
 
 // Every motor off, whatever is going on.
@@ -2253,29 +2560,38 @@ void autoFail(uint32_t now, const __FlashStringHelper* why) {
     printAuto(now);
     out.print(F("# AUTO-TEST FAILED: "));
     out.println(why);
+    sendEvent(F("AUTOTEST_FAILED"), why);
 }
 
-void startAuto(uint32_t now) {
-    const __FlashStringHelper* no = nullptr;
+mission::Mission hmi;   // READY / RUNNING / WAIT_RESUME...: the HMI starts and stops the run through it
+
+// Why the auto-test cannot start now (nullptr: it can).
+const __FlashStringHelper* autoProblem(uint32_t now) {
     if (!colourOk) colourOk = colourInit();
-    if (armBusy())                                       no = F("picking or placing");
-    else if (biasLeft > 0)                               no = F("gyro still calibrating (2 s)");
-    else if (!gyroFresh(now))                            no = F("gyro not ready: keep the robot still and press c");
-    else if (!colourOk)                                  no = F("the colour sensor does not answer");
-    else if (cfg::US_PORT == 0)                          no = F("no ultrasonic");
-    else if (armPos() > 2 * cfg::ARM_IN_STOP_PULSES)     no = F("the arm is out (e brings it in)");
-    if (no) {
-        out.print(F("# AUTO-TEST not started: "));
-        out.print(no);
-        desk::endReply(now);
-        return;
-    }
+    if (hmi.state() == mission::State::Estop || hmi.state() == mission::State::WaitResume ||
+        hmi.state() == mission::State::Recovery)      return F("stopped by the HMI: RESUME first");
+    if (autoTest.active())                            return F("already running");
+    if (armBusy())                                    return F("the arm is moving");
+    if (running || gripPwmNow != 0)                    return F("the arm or gripper is still moving");
+    if (biasLeft > 0)                                 return F("gyro still calibrating (2 s)");
+    if (!gyroFresh(now))                              return F("gyro not ready: keep still and calibrate (c)");
+    if (!colourOk)                                    return F("the colour sensor does not answer");
+    if (cfg::US_PORT == 0)                            return F("no ultrasonic");
+    if (armPos() > 2 * cfg::ARM_IN_STOP_PULSES)       return F("the arm is out: bring it in first");
+    gripCount();
+    if (gripShutMs < cfg::GRIP_TOUCH_CUBE_MS)         return F("the jaws are open (in the ultrasonic's way): close them");
+    return nullptr;
+}
+
+// By key or by the HMI, after autoProblem() has agreed.
+void startAuto(uint32_t now) {
     stopEverything(now, F("auto-test starts"));
     scanOn = alignOn = straightenOn = pickOn = true;     // the keys may have switched them off
     speedPwm = cfg::AUTOTEST_PWM;
     steerIdx = cfg::FOLLOW_STEER_DEFAULT;
     runIdx   = cfg::FOLLOW_RUN_DEFAULT;
     holding  = false;
+    resSeenSent = false;
     autoStartMs = now;
     out.print(F("# AUTO-TEST: facing the line, axle at x = "));
     out.print(cfg::AUTOTEST_START_X_CM, 2);
@@ -2312,19 +2628,30 @@ void updateAuto(uint32_t now) {
                 if (autoTest.tooFar(d)) autoFail(now, F("no cube up to the end of the line"));
                 return;
             }
-            if (step == Step::None && !picker.active()) return autoFail(now, F("line following ended before a cube"));
+            if (step == Step::None && !picker.active() && !side.active()) return autoFail(now, F("line following ended before a cube"));
             autoTest.cubeFound();
             break;
         case S::Pick:
-            if (step != Step::None || picker.active()) return;
+            if (picker.active() && picker.phase() == pick::Phase::Extra && !resSeenSent) {
+                resSeenSent = true;
+                sendEvent(F("RES_SEEN"), resourceCode(picker.seen()));
+            }
+            if (step != Step::None || picker.active() || side.active()) return;
+            resSeenSent = false;
+            if (sideBroke) {
+                sideBroke = false;
+                return autoFail(now, F("the side search stopped early"));
+            }
             if (armPos() > cfg::AUTOTEST_ARM_IN_PULSES) return autoFail(now, F("the arm is not back in"));
             autoTest.pickEnded(holding, d);
             if (autoTest.step() == S::Failed) return autoFail(now, F("no cube in the jaws"));
             if (autoTest.step() == S::Seek) {
-                startFollow(now);
-                break;
+                startFollow(now, true);   // true: without its long print. That took > LINE_GYRO_GAP_MS, the
+                break;                    // gyro looked stale and the search stopped at once (16 Dec)
             }
             if (picker.seen() != colorid::Colour::Blue) out.println(F("# AUTO: that cube did not look BLUE, going on"));
+            sendEvent(F("RES_TAKEN"), resourceCode(picker.seen()));
+            sendEvent(F("TARGET"), F("HABITAT"));
             gyroRun       = gyroFresh(now);
             lastTurnState = linefollow::LineTurn::State::Idle;
             lineTurn.start(now, gyroRun, facingPickup == cfg::LINE_TURN_OVER_PICKUP);
@@ -2337,7 +2664,7 @@ void updateAuto(uint32_t now) {
             if (facingPickup) return autoFail(now, F("the 180-deg turn stopped half way"));
             autoTest.turned(d);
             if (aligned && autoTest.nearZone(d)) return startZone(now);
-            startFollow(now, aligned, aligned);   // missed the stripe: search for it
+            startFollow(now, true, aligned, lineTurn.lineOnFarSide());   // missed the stripe: search for it
             break;
         }
         case S::Return:
@@ -2354,9 +2681,15 @@ void updateAuto(uint32_t now) {
             if (placer.active()) return;
             if (placer.phase() != place::Phase::Done) return autoFail(now, F("the place failed"));
             autoTest.placed();
+            sendEvent(F("RES_DEPOSITED"), F("HABITAT"));
             printAuto(now);
             out.println(now - autoStartMs < cfg::AUTOTEST_LIMIT_MS ? F("# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position")
                                                                   : F("# AUTO-TEST DONE, but over 2 minutes"));
+            {
+                proto::Text t;
+                t.add("EVT,AUTOTEST_DONE,").fixed(now - autoStartMs, 1000, 1);
+                desk::frame(t.buf);
+            }
             return;
         default:
             return;
@@ -2375,6 +2708,7 @@ void printHelp() {
     out.println(F(" arm OUT / IN (short pushes), 9 = the arm is fully IN now"));
     out.print(F("# 4 gripper CLOSE, 5 OPEN (short pushes), 7 CLOSE fully, 8 OPEN fully, on DC output "));
     out.print(cfg::DC_OUT_NAME[gripOut]);
+    out.print(F(", J = the jaws are fully CLOSED now"));
     out.println(F(", 6 = try the next DC output (4A 4B 3A 2A 1A) with one + push"));
     out.println(F("# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)"));
     out.println(F("# s or space STOP, a faster, d slower, z wheel encoders to 0, p status, v, h"));
@@ -2393,7 +2727,7 @@ void printHelp() {
     out.println(F("# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)"));
     out.println(F("# y straighten after the line-up on/off (turns back to the line's direction, then checks)"));
     out.println(F("# P pick after the line-up on/off (arm out until the colour sensor sees the cube, a little more,"));
-    out.println(F("#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it 2/3/4/5 cm, C colour live"));
+    out.println(F("#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it 4.5/5.5/6.5/7.5 cm, C colour live"));
     out.print(F("# H place the held cube NOW, from here: arm out "));
     out.print(cfg::PLACE_ARM_PULSES);
     out.println(F(" pulses (Habitat), jaws open, arm in, jaws close"));
@@ -2460,14 +2794,29 @@ bool handle(char c, uint32_t now) {
         desk::endReply(now);
         return true;
     }
+    if (hmi.state() != mission::State::Ready && hmi.state() != mission::State::Running &&
+        hmi.state() != mission::State::End && isalnum(c) && c != 's' && c != 'c' && c != 'p' && c != 'v' && c != 'h') {
+        out.print(F("# STOPPED by the HMI: RESUME first (here: $RESUME,1)"));
+        desk::endReply(now);
+        return true;
+    }
     switch (c) {
         case 'A':   // the whole auto-test
+            if (const __FlashStringHelper* no = autoProblem(now)) {
+                out.print(F("# AUTO-TEST not started: "));
+                out.print(no);
+                desk::endReply(now);
+                return true;
+            }
+            hmi.newRun();                                             // the HMI sees a run started by key too
+            hmi.onCommand(proto::parseCommand("START,0"));
             startAuto(now);
             return true;
         case 's':
         case ' ':
             if (autoTest.active()) out.println(F("# AUTO-TEST stopped"));
             stopEverything(now, F("STOP command"));
+            if (hmi.state() == mission::State::Recovery) hmi.onCommand(proto::parseCommand("STOP"));   // the arm was coming in
             out.print(F("# all motors off"));
             desk::endReply(now);
             return true;
@@ -2538,6 +2887,9 @@ bool handle(char c, uint32_t now) {
         case '8':   // OPEN fully (only as far as they are closed, by the count)
             holding = false;
             gripFull(false, now);
+            return true;
+        case 'J':   // the jaws are fully closed now: nothing moves
+            setJawsClosed(now);
             return true;
         case '6':   // which DC output is the gripper on? the next one, with a short + push to see
             gripStop();
@@ -2672,7 +3024,7 @@ bool handle(char c, uint32_t now) {
             extraIdx = (extraIdx + 1) % cfg::PICK_EXTRA_CHOICES;
             out.print(F("# pick: after seeing the cube the arm goes "));
             printExtra();
-            out.print(F(" more (cm from a guessed pulses per cm: arm not measured yet). Next pick"));
+            out.print(F(" more. Next pick"));
             desk::endReply(now);
             return true;
         case 'C':
@@ -2726,6 +3078,214 @@ bool handle(char c, uint32_t now) {
             return true;
         default:
             return false;   // note: '+' is never a command (the Bluetooth module's "+ERROR01")
+    }
+}
+
+// ---------- HMI link: frames in, states out (docs/hmi_protocol.md, tools/hmi/index.html) ----------
+uint32_t        lastHmiMs     = 0;       // last valid frame over Bluetooth
+bool            hmiLinked     = false;
+mission::State  hmiPublished  = mission::State::Boot;
+uint8_t         hmiGyro       = 0xFF;    // last reported: 0 not ready, 1 calibrating, 2 ready
+uint32_t        lastHbMs      = 0;
+uint32_t        hmiEndMs      = 0;
+uint32_t        hmiStillMs    = 0;       // after a STOP: since when no encoder has moved
+long            hmiPulses     = 0;
+long            hmiArmAt      = 0;       // arm coming in: last position that differed, and when
+uint32_t        hmiArmMoveMs  = 0;
+uint32_t        lastArmHomeMs = 0;
+long            hmiArmSent    = -1;      // last arm position and jaws % reported (-1: none)
+long            hmiJawsSent   = -1;
+uint32_t        loopMaxUs     = 0;
+
+void publishHmiState() {
+    if (hmi.state() == hmiPublished) return;
+    hmiPublished = hmi.state();
+    proto::Text t;
+    t.add("STATE,").add(mission::stateName(hmiPublished)).add(hmi.safe() ? ",1" : ",0");
+    desk::frame(t.buf);
+}
+
+void replyHmi(const proto::Command& cmd, const char* nak) {   // nak = nullptr: ACK
+    proto::Text t;
+    t.add(nak ? "NAK," : "ACK,");
+    if (cmd.hasSeq) t.add(static_cast<uint32_t>(cmd.seq));
+    else            t.add('-');
+    if (nak) t.add(',').add(nak);
+    desk::frame(t.buf, cmd.type != proto::Cmd::Ping);   // a PING twice a second would fill the USB log
+}
+
+// The arm comes in by the encoder and stops before its inner end.
+void startArmHome(uint32_t now) {
+    hmiArmAt     = armPos();
+    hmiArmMoveMs = now;
+    armPwmNow    = 0;
+    armHoming    = true;
+}
+
+void updateArmHome(uint32_t now) {
+    if (!armHoming || now - lastArmHomeMs < cfg::PICK_PERIOD_MS) return;
+    lastArmHomeMs = now;
+    const long pos = armPos();
+    if (pos - hmiArmAt >= 2 || hmiArmAt - pos >= 2) {
+        hmiArmAt     = pos;
+        hmiArmMoveMs = now;
+    }
+    const bool stuck = now - hmiArmMoveMs >= cfg::PICK_STUCK_MS;
+    if (pos > cfg::ARM_IN_STOP_PULSES + cfg::PICK_LIMIT_MARGIN && !stuck) {
+        armDrive(-cfg::ARM_IN_PWM);
+        return;
+    }
+    armHoming = false;
+    armOff();
+    if (stuck) sendEvent(F("WHY"), F("the arm does not move: look at it before trying again"));
+}
+
+// MAN,<seq>,<action>: put the arm and the gripper back by hand after a failure. The same moves as the
+// letter keys (short, they end by themselves), except ARM_HOME. Returns the NAK reason, nullptr = done.
+const char* manualMove(const proto::Command& cmd, uint32_t now) {
+    if (!cmd.hasSeq) return "SEQ";
+    if (hmi.state() != mission::State::Ready || autoTest.active() || picker.active() || placer.active() ||
+        follower.active() || joiner.active() || lineTurn.active() || step != Step::None || biasLeft > 0) return "STATE";
+    const char* a = cmd.args;
+    if (!strcmp_P(a, PSTR("ARM_HOME"))) {
+        stopAll(now, F("arm IN"));   // a push may still be running
+        startArmHome(now);
+        return nullptr;
+    }
+    char key = 0;
+    if      (!strcmp_P(a, PSTR("ARM_OUT")))    key = '3';
+    else if (!strcmp_P(a, PSTR("ARM_IN")))     key = 'e';
+    else if (!strcmp_P(a, PSTR("ARM_ZERO")))   key = '9';
+    else if (!strcmp_P(a, PSTR("GRIP_OPEN")))  key = '8';
+    else if (!strcmp_P(a, PSTR("GRIP_CLOSE"))) key = '7';
+    else if (!strcmp_P(a, PSTR("GRIP_ZERO")))  key = 'J';
+    else if (!strcmp_P(a, PSTR("GRIP_OPEN_BIT")))  key = '5';
+    else if (!strcmp_P(a, PSTR("GRIP_CLOSE_BIT"))) key = '4';
+    else return "ARGS";
+    gripCount();
+    if (key == '3' && armPos() >= cfg::ARM_OUT_MAX_PULSES - cfg::ARM_STOP_EARLY_PULSES)
+        sendEvent(F("WHY"), F("the arm is at its OUT limit"));
+    if (key == '8' && gripShutMs == 0) sendEvent(F("WHY"), F("counted as open already. If not: Open a bit"));
+    if (key == '7' && gripShutMs >= cfg::GRIP_TRAVEL_MS)
+        sendEvent(F("WHY"), F("counted as closed already. If not: Close a bit"));
+    handle(key, now);
+    return nullptr;
+}
+
+void onFrame(const char* body, bool fromBt, uint32_t now) {
+    const proto::Command cmd = proto::parseCommand(body);
+    if (cmd.type == proto::Cmd::Stop) stopEverything(now, F("STOP from the HMI"));   // before anything else
+    if (fromBt) {
+        lastHmiMs = now;
+        if (!hmiLinked) {            // it has just connected: frames only from now on, and tell it everything
+            hmiLinked = true;
+            desk::btLog(false);
+            hmiPublished = mission::State::Boot;
+            hmiGyro      = 0xFF;
+            hmiArmSent   = -1;
+            out.println(F("# HMI connected: Bluetooth carries only its frames, the log goes to USB"));
+        }
+    }
+    if (cmd.type != proto::Cmd::Ping) {
+        out.print(F("# HMI says: "));
+        out.println(body);
+    }
+    if (cmd.type == proto::Cmd::Cal) {
+        if (!cmd.hasSeq) return replyHmi(cmd, "SEQ");
+        const mission::State st = hmi.state();   // nothing moves for it: also allowed after a STOP
+        if ((st != mission::State::Ready && st != mission::State::WaitResume && st != mission::State::End) ||
+            armBusy() || running || gripPwmNow != 0 ||
+            follower.active() || joiner.active() || lineTurn.active() || step != Step::None) return replyHmi(cmd, "STATE");
+        replyHmi(cmd, nullptr);
+        handle('c', now);
+        return;
+    }
+    if (cmd.type == proto::Cmd::Man) return replyHmi(cmd, manualMove(cmd, now));
+    if (cmd.type == proto::Cmd::Start && cmd.hasSeq && hmi.state() == mission::State::Ready) {
+        const __FlashStringHelper* no = hmi.mode() == mission::Mode::Match ? F("the match is not programmed yet")
+                                                                           : autoProblem(now);
+        if (no) {
+            replyHmi(cmd, "NOT_READY");
+            sendEvent(F("WHY"), no);
+            return;
+        }
+    }
+    const mission::Reply r = hmi.onCommand(cmd);
+    replyHmi(cmd, r.ack ? nullptr : r.reason);
+    publishHmiState();
+    if (!r.ack) return;
+    if (cmd.type == proto::Cmd::Start) startAuto(now);
+    if (cmd.type == proto::Cmd::Stop) hmiStillMs = now;
+    if (cmd.type == proto::Cmd::Resume && hmi.state() == mission::State::Recovery) startArmHome(now);
+}
+
+// After RESUME: the run cannot go on from the middle, so the arm comes back in (by the encoder, never into
+// its inner end) and the robot is READY for a new run from the start position.
+void updateRecovery() {
+    if (hmi.state() != mission::State::Recovery || armHoming) return;
+    sendEvent(F("WHY"), armPos() > 2 * cfg::ARM_IN_STOP_PULSES ? F("the arm is still out: bring it in by hand")
+                                                               : F("put the robot back to the start position"));
+    hmi.abandonRun();
+}
+
+void updateHmi(uint32_t now) {
+    using S = mission::State;
+    if (hmiLinked && now - lastHmiMs > cfg::HMI_LOST_MS) {
+        hmiLinked = false;
+        desk::btLog(true);
+        out.println(F("# HMI lost: no frame for 2 s"));
+        if (cfg::HMI_LOST_STOPS && hmi.state() == S::Running) {
+            stopEverything(now, F("HMI lost"));
+            hmi.onCommand(proto::parseCommand("STOP"));
+            hmiStillMs = now;
+        }
+    }
+    if (hmi.state() == S::Estop) {
+        const long p = readPulses(0) + 3 * readPulses(1) + 7 * readPulses(2);
+        if (p != hmiPulses) {
+            hmiPulses  = p;
+            hmiStillMs = now;
+        }
+        if (now - hmiStillMs >= cfg::HMI_STILL_MS) hmi.motorsStopped();
+    }
+    updateArmHome(now);
+    updateRecovery();
+    if (hmi.state() == S::Running && !autoTest.active()) {
+        hmi.finished();
+        hmiEndMs = now;
+    }
+    if (hmi.state() == S::End && now - hmiEndMs >= cfg::HMI_END_MS) hmi.newRun();
+    publishHmiState();
+
+    const uint8_t g = biasLeft > 0 ? 1 : (imuOk && calibrated) ? 2 : 0;
+    if (g != hmiGyro) {
+        hmiGyro = g;
+        sendEvent(F("GYRO"), g == 2 ? F("READY") : g == 1 ? F("CALIBRATING") : F("NOT_READY"));
+    }
+    if (hmiLinked && now - lastHbMs >= cfg::HEARTBEAT_PERIOD_MS) {   // HB,<t s>,<x cm>,<state>,<loop max ms>
+        lastHbMs = now;
+        const float x = autoTest.active() ? autoTest.x(travelledCm()) : -1.0f;
+        proto::Text t;
+        t.add("HB,").fixed(now, 1000, 1).add(',');
+        if (x >= 0.0f) t.fixed(static_cast<uint32_t>(x * 10.0f), 10, 1);
+        else           t.add('-');
+        t.add(',').add(mission::stateName(hmi.state())).add(',').fixed(loopMaxUs, 1000, 2);
+        desk::frame(t.buf, false);
+        loopMaxUs = 0;
+        if (cfg::US_PORT != 0 && hmi.state() == mission::State::Ready && !scanning && !running && !usLive && !armBusy()) {
+            proto::Text u;   // standing still: what the ultrasonic sees now (0.0 = nothing)
+            addCm(u.add("EVT,US,"), usCm());
+            desk::frame(u.buf, false);
+        }
+        gripCount();
+        const long arm = armPos(), jaws = gripShutMs * 100L / cfg::GRIP_TRAVEL_MS;
+        if (!autoTest.active() && (arm != hmiArmSent || jaws != hmiJawsSent)) {   // EVT,ARM,<pulses out>,<jaws % closed>
+            hmiArmSent  = arm;
+            hmiJawsSent = jaws;
+            proto::Text a;
+            a.add("EVT,ARM,").add(static_cast<uint32_t>(arm < 0 ? 0 : arm)).add(',').add(static_cast<uint32_t>(jaws));
+            desk::frame(a.buf, false);
+        }
     }
 }
 
@@ -2825,14 +3385,22 @@ void setup() {
         out.println(F("# IMU: calibrating by itself, keep the robot STILL for 2 s (c recalibrates any time)"));
     }
     lastImuMs = millis();
+    desk::onFrames(onFrame);
+    hmi.bootDone();
 }
 
 void loop() {
     const uint32_t now = millis();
+    static uint32_t lastLoopUs = micros();
+    const uint32_t us = micros();
+    if (us - lastLoopUs > loopMaxUs) loopMaxUs = us - lastLoopUs;
+    lastLoopUs = us;
     desk::poll(now, handle);
+    updateHmi(now);
     updateJoin(now);
     updateFollow(now);
     updateStep(now);
+    updateSide(now);
     updatePick(now);
     updatePlace(now);
     updateAuto(now);

@@ -85,7 +85,11 @@ constexpr float    SCAN_CUBE_MAX_DIST_CM = 22.0f;  // farther: FAR, never a cube
 // two eyes). robot_design.h says 7 (ULTRASONIC_X_CM - ARM_X_CM): this is the measured value.
 // Tune it with a ruler after a line-up: jaws' middle d cm AHEAD of the cube's middle (farther along
 // the driving direction) -> make it d smaller; d cm short of it -> make it d bigger.
-constexpr float    GRIP_BEHIND_US_CM  = 6.0f;
+// The real distance is 8 and nothing moved (AlHaitham, 16 Dec). 6 was a calibration: the 15-16 Dec auto-tests
+// used it. If the line-up now ends ~2 cm too far along the line, 6 was making up for an error in the scan.
+// 16 Dec: 8, then 7, then 6 again (AlHaitham): with 7 the cube was at the edge of the jaws.
+// Then 8 again, the real distance: with 6 the robot stopped with the cube still ahead of the jaws.
+constexpr float    GRIP_BEHIND_US_CM  = 8.0f;
 constexpr bool     ALIGN_DEFAULT      = true;   // j switches it (off: stop where the scan decided, as before)
 constexpr uint8_t  ALIGN_PERIOD_MS    = 10;     // check the position 100 times a second
 constexpr float    ALIGN_TOLERANCE_CM = 0.5f;   // close enough (a cube is 3 cm, the jaws are wider)
@@ -113,7 +117,10 @@ constexpr uint8_t  LINE_DIR_PERIOD_MS   = 50;     // a heading sample while foll
 constexpr uint8_t  LINE_DIR_SAMPLES     = 30;     // ...the line's direction = the mean of the last 30 (1.5 s)
 constexpr uint8_t  LINE_DIR_MIN_SAMPLES = 6;      // fewer (followed too briefly): don't straighten
 constexpr uint16_t LINE_DIR_SKIP_MS     = 500;    // not the first 0.5 s after the line is found (still turning onto it)
-constexpr float    TURN_TOLERANCE_DEG   = 1.0f;   // close enough (1 deg = 0.3 cm at the jaws 18 cm away)
+// 17 Dec (AlHaitham: the corrections cost time and spoil more than they fix): only when it is off by more than
+// this. In 31 line-ups of 14-16 Dec the robot was 1.4 deg off (median), and more than 4 deg once.
+constexpr float    STRAIGHTEN_MIN_DEG   = 4.0f;
+constexpr float    TURN_TOLERANCE_DEG   = 2.0f;   // close enough (1 deg = 0.3 cm at the jaws 18 cm away); 1.0 until 17 Dec
 constexpr int16_t  TURN_PWM             = 62;     // turning on the spot: left wheel -PWM, right +PWM...
 constexpr int16_t  TURN_SLOW_PWM        = 52;     // ...this for the last TURN_SLOW_ZONE_DEG
 constexpr float    TURN_SLOW_ZONE_DEG   = 5.0f;
@@ -227,6 +234,7 @@ constexpr int8_t   ARM_OUT_SIGN     = 1;
 // Arm travel: the INNER end is a hard stop; the OUT end has none, so OUT moves are cut at the limit.
 // Since the LONGER RACK (14 Dec 2026) the limit is 1300 pulses from the inner end, and the rack still
 // has some travel left there (AlHaitham, 15 Dec). The old rack: ~850 pulses (10 Dec, limit 840).
+// 16 Dec: the retracted arm sits 3.4 cm farther in, same travel (AlHaitham): the limit stays 1300, so the arm reaches 3.4 cm less.
 constexpr int16_t  ARM_OUT_MAX_PULSES    = 1300;   // OUT limit from the inner end
 constexpr int16_t  ARM_STOP_EARLY_PULSES = 10;    // cut the power this early: it rolls on 2-3 pulses
 // 10 Dec (Munad): driving the arm INTO its inner end (homing on it, retracting until it stalls) damages
@@ -286,7 +294,9 @@ constexpr uint16_t HW_GRIP_MS       = 300;    // one gripper push: short, the ja
 // 8 and the pick never open them more than that. Why: on 10 Dec (logs/device-monitor-261210-153636.log)
 // every pick opened them for 3 s even when they were open already, pushing them past fully open.
 // At start-up the jaws are taken as fully CLOSED (since 15 Dec: open, they get in the ultrasonic's way).
-constexpr uint16_t GRIP_TRAVEL_MS   = 2700;
+// 16 Dec (AlHaitham): after a hardware change they only close to 70-75 % of that: 2.0 s = 74 %. 100 % closed is
+// now this new end.
+constexpr uint16_t GRIP_TRAVEL_MS   = 2000;
 // The pick closes the jaws this long, from fully open, on the cube. 10 Dec (logs/device-monitor-
 // 261210-154552.log): 1.8 s closed on the cube but did not hold it (Munad: "needs to close more").
 // Now the whole travel: the jaws stop on the cube and the motor squeezes it for the rest.
@@ -296,7 +306,8 @@ constexpr uint16_t GRIP_ON_CUBE_MS  = GRIP_TRAVEL_MS;
 // Not counted yet; 1.8 s did not hold the cube, so they touch at 1.8 s or later: 1.8 s is on the safe
 // side (the next opening may stop a little short of fully open, never past it). To count it: from fully
 // open, with a cube between the jaws, the number of 4 pushes (0.3 s) until they touch it.
-constexpr uint16_t GRIP_TOUCH_CUBE_MS = 1800;
+// 16 Dec: the travel got shorter, so this did too, by the same share (a guess): 1350.
+constexpr uint16_t GRIP_TOUCH_CUBE_MS = 1350;
 constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while something moves
 
 // ---------- Pick a cube (hw_robot: 0 = now, P = after each cube line-up; src/core/pick.h) ----------
@@ -305,20 +316,28 @@ constexpr uint16_t HW_REPORT_MS     = 100;    // status line period while someth
 // jaws CLOSE, arm IN, and line following again.
 constexpr bool     PICK_DEFAULT        = true;   // P switches it
 constexpr uint8_t  PICK_REACH_PWM      = 100;    // arm OUT while looking: ~150 pulses/s (9 Dec), slow so it stops in time
+// Arm speed where nothing has to be looked for (AlHaitham, 17 Dec: faster), both ways, pick and place. The last
+// ARM_SLOW_PULSES stay at the slow speed: it must not roll past the OUT limit or into its inner end.
+constexpr int16_t  ARM_FAST_PWM        = 160;
+constexpr int16_t  ARM_SLOW_PULSES     = 100;
 constexpr uint16_t PICK_CONFIRM_MS     = 500;    // stopped at the first sight: the first on/off pair after this
                                                  // decides (both its measurements made with the arm still)
 constexpr uint16_t PICK_STUCK_MS       = 400;    // arm going OUT, no encoder pulse this long: stuck
 constexpr uint16_t PICK_PHASE_MAX_MS   = 8000;   // the whole stroke takes ~6 s at PWM 100
 constexpr int16_t  PICK_LIMIT_MARGIN   = 10;     // the pick stops this far inside the OUT limit (the guard in loop() cuts there)
-constexpr int16_t  PICK_LOOK_FROM_PULSES = 60;   // ~1 cm: closer in, the sensor may see the robot's own blue parts
-// After the cube is seen: how much farther the arm goes. The colour sensor is ~3 cm ahead of the jaws'
-// middle, along the arm (Munad, 10 Dec), so 3 cm. X cycles the choices to tune it on the robot.
-// cm -> pulses: ~56 pulses per cm = 840 pulses for the 15 cm design stroke (robot_design.h). A GUESS
-// until the arm's travel is measured with a ruler (then 3 cm here is really 3 cm).
-constexpr float    PICK_PULSES_PER_CM_GUESS = 56.0f;
+// Closer in than this, the sensor may see the robot's own blue parts. Was 60; since 16 Dec the sensor starts
+// 1 cm farther in (arm 3.4 cm in, sensor 2.4 cm forward on it), so 56 pulses more (0.6 cm).
+constexpr int16_t  PICK_LOOK_FROM_PULSES = 116;
+// After the cube is seen: how much farther the arm goes. The colour sensor is ahead of the jaws'
+// middle, along the arm. With the sensor moved on 16 Dec it comes over the cube ~3.5 cm before the cube is in the
+// middle of the jaws (AlHaitham, on the robot; 3 + 2.4 = 5.4 was calculated before and was too much).
+// X cycles the choices to tune it on the robot.
+// cm -> pulses, measured by AlHaitham with a ruler on 17 Dec: 10.7-11 cm = 1034 pulses out, 1017 in. (56 was a guess before:
+// the choices called 4.5, 5.5, 6.5, 7.5 cm until then were really these. The pulses stay the same.)
+constexpr float    ARM_PULSES_PER_CM   = 95.0f;
 constexpr uint8_t  PICK_EXTRA_CHOICES  = 4;
-constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.0f, 3.0f, 4.0f, 5.0f};
-constexpr uint8_t  PICK_EXTRA_DEFAULT  = 1;      // 3 cm: the sensor-to-jaws distance
+constexpr float    PICK_EXTRA_CM[PICK_EXTRA_CHOICES] = {2.6f, 3.2f, 3.8f, 4.4f};
+constexpr uint8_t  PICK_EXTRA_DEFAULT  = 2;      // 3.8 cm: with 2.6 the jaws only just gripped the cube (AlHaitham, 16 Dec)
 constexpr uint16_t PICK_PERIOD_MS      = 10;
 constexpr uint16_t PICK_REPORT_MS      = 200;    // P line while picking
 // Soft-start the arm motor during picking (reduces sudden reaction torque twisting the robot around Z):
@@ -327,10 +346,53 @@ constexpr int16_t  PICK_ARM_RAMP_PWM    = 5;
 // Gentle IMU yaw correction while the arm is extending (REACH / EXTRA):
 // snapshots IMU heading when extension starts; if orientation shifts past trigger deg,
 // fires one short gentle spin pulse and pauses to settle (no continuous swaying).
+// OFF since 17 Dec (AlHaitham): the nudges moved the robot while the arm reached, at the pick and the drop.
+constexpr bool     PICK_YAW_HOLD        = false;
 constexpr float    PICK_YAW_TRIGGER_DEG = 0.8f;   // correct once IMU shifts by this many deg
 constexpr int16_t  PICK_YAW_NUDGE_PWM   = 58;     // gentle spin PWM
 constexpr uint16_t PICK_YAW_NUDGE_MS    = 30;     // short micro-nudge duration
 constexpr uint16_t PICK_YAW_SETTLE_MS   = 150;    // pause after each pulse before checking IMU again
+
+// ---------- Side search: where a tilted cube really is (src/core/side_search.h): the standard pick since 17 Dec ----------
+// After the ultrasonic found a cube: on to the far end, arm out just short of it, then slowly back under the colour sensor.
+// Far end, past the place heard: 2 cm for the nearest possible cube, 6 cm for the farthest (AlHaitham, 17 Dec; 9, then 7-8 were too
+// much). The deposit's near and far edges are 3 and 23 cm from the ultrasonic. If the colour is already strongest there, the cube
+// is farther ahead, and only then the robot looks farther, at most SIDE_MORE_CM (2 of 7 picks had it 6.0 and 6.6 cm ahead).
+constexpr float    SIDE_AHEAD_NEAR_CM   = 2.0f;
+constexpr float    SIDE_AHEAD_FAR_CM    = 6.0f;
+constexpr float    DEPOSIT_NEAR_US_CM   = 3.0f;
+constexpr float    DEPOSIT_FAR_US_CM    = 23.0f;
+constexpr float    SIDE_MORE_CM         = 4.0f;
+// The moment the strength no longer rises (less than SIDE_RISE x the reading before), the robot is in front of the cube and the arm
+// goes out (AlHaitham, 17 Dec; before: at 50 %, then 75 % of the peak). Old logs: 400-1200 over a blue cube, 120-200 at its edge,
+// and there it can double from one reading to the next with nothing moving. So flat counts only from SIDE_FLAT_FROM on.
+constexpr float    SIDE_RISE            = 1.05f;
+constexpr float    SIDE_FLAT_FROM       = 250.0f;
+// A reading is ~0.3 s old and the robot rolls on: in the simulation it stops 1.3-2.8 cm past the middle, and the jaws forgive
+// ~1.75 cm. Farther off than this, the wheels bring it back WHILE the arm goes out. 99 = never.
+constexpr float    SIDE_LINEUP_MIN_CM   = 1.0f;
+constexpr float    SIDE_SLOW_CM         = 1.5f;   // the last cm at SIDE_BACK_PWM: no rolling on past the far end
+constexpr float    SIDE_BEHIND_CM       = 8.0f;   // give up this far before the place the ultrasonic gave
+constexpr int16_t  SIDE_GO_PWM          = 100;
+constexpr int16_t  SIDE_BACK_PWM        = 40;     // ~7 cm/s: a colour reading every ~1.2 cm
+constexpr float    SIDE_HEADING_KP      = 4.0f;   // PWM per deg: the gyro keeps the line's direction
+constexpr float    SIDE_HEADING_LIMIT   = 15.0f;
+// No gyro reading for this long: give up. Not LINE_GYRO_GAP_MS (60): the messages printed when a cube is found
+// block the program for longer than that, and the search cancelled itself at its first step (17 Dec).
+constexpr uint16_t SIDE_GYRO_GAP_MS     = 400;
+// Measured by AlHaitham, 17 Dec, arm fully in: colour sensor ~8 cm out, ultrasonic ~2 cm out; the sensor is 1.5 cm ahead
+// of the jaw tips. A corner of a cube tilted by 30 deg is 2.2-2.5 cm nearer than the distance heard: tips 2 cm short pushed the cube along
+// (17 Dec); 3.5 cm short was too far to see it well (AlHaitham, 17 Dec). So 2.5 cm: the sensor is then 1 cm short of a straight cube.
+// Second look, only if nothing was seen: 1.5 cm.
+constexpr float    SIDE_SENSOR_AHEAD_OF_US_CM   = 6.0f;
+constexpr float    SIDE_SENSOR_AHEAD_OF_TIPS_CM = 1.5f;
+constexpr float    SIDE_TIPS_SHORT_CM           = 2.5f;
+constexpr float    SIDE_TIPS_SHORT_2_CM         = 1.5f;
+// The grab: the cube's middle is (distance heard + half a cube) away, towards where the colour sensor found it.
+constexpr float    SIDE_SENSOR_AHEAD_OF_JAWS_CM = 3.5f;   // the jaws' middle, along the arm (AlHaitham, 16 Dec)
+constexpr float    SIDE_HALF_CUBE_CM            = 1.5f;
+constexpr float    SIDE_GRAB_SHORT_CM           = 1.7f;   // jaws' middle this much before the cube's: the pick that works (17 Dec:
+                                                          // heard at 10.4 cm, jaws closed at 727 pulses)
 
 // ---------- Wheels desk test (hw_wheels) ----------
 // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
@@ -440,6 +502,11 @@ constexpr float    SPEED_FILTER        = 0.5f;   // smoothing of the measured sp
 constexpr float    SPEED_SETTLE_S      = 0.15f;  // no learning while a wheel speeds up
 
 // ---------- Link supervision ----------
+// hw_robot and the HMI (docs/hmi_protocol.md). The HMI sends a PING every 500 ms.
+constexpr uint16_t HMI_LOST_MS         = 2000;  // no frame for this long: the HMI is gone
+constexpr bool     HMI_LOST_STOPS      = false; // true: that stops a run the HMI started (plan O-03: not decided)
+constexpr uint16_t HMI_STILL_MS        = 60;    // after a STOP: no encoder pulse for this long = the motors stand still
+constexpr uint16_t HMI_END_MS          = 2000;  // a finished run shows END this long, then READY for the next one
 constexpr uint16_t HEARTBEAT_PERIOD_MS = 500;   // plan: HB twice a second
 constexpr uint16_t STOP_LATENCY_MAX_MS = 500;   // desk test 1: phone STOP must show up within this
 constexpr uint16_t CMD_GAP_MS          = 30;    // a letter is a command only at a line start or after
@@ -483,10 +550,8 @@ constexpr float    LINE_TURN_MIN_DEG    = 150.0f;
 constexpr float    LINE_TURN_MAX_DEG    = 205.0f;  // stop if stripe not found by this gyro angle
 constexpr uint16_t LINE_TURN_SETTLE_MS  = 250;     // brake before spin, and verify stripe after stopping
 constexpr uint16_t LINE_TURN_TIMEOUT_MS = 3500;
-// Rolled past the stripe after the cut: turn slowly back onto it (then the other way, if that went past too).
-constexpr uint8_t  LINE_TURN_BACKS      = 2;
-constexpr uint16_t LINE_TURN_BACK_MS    = 1000;    // each at most this long...
-constexpr float    LINE_TURN_BACK_DEG   = 12.0f;   // ...and this far
+// Rolled past the stripe after the cut (3-4 deg, 3 of 9 turns on 15 Dec)? No turning back on the spot any more (17 Dec:
+// it rolled past the other way too and wobbled): line following starts at once and steers back while driving.
 constexpr int32_t  LINE_TURN_SLOW       = static_cast<int32_t>(130 * SPIN_PULSES_PER_DEG);
 constexpr int32_t  LINE_TURN_MIN        = static_cast<int32_t>(150 * SPIN_PULSES_PER_DEG);
 constexpr int32_t  LINE_TURN_LIMIT      = static_cast<int32_t>(215 * SPIN_PULSES_PER_DEG);
@@ -543,7 +608,10 @@ constexpr float TURN_SPOT_X[2]  = {47.5f, 82.5f};
 // ---------- Autonomous test (AUTOTEST) measurements (Munad, 15 Dec 2026) ----------
 // Habitat drop: arm pulses from fully retracted that put a held cube inside the Habitat zone
 // (robot on the colony line, heading back towards x = 0, arm side facing the zones).
-constexpr int16_t PLACE_ARM_PULSES            = 746;
+// 746 until 16 Dec. 936 (3.4 cm more, calculated after the arm was mounted farther in) dropped the cube too far
+// out on the robot: 750 (AlHaitham, 16 Dec).
+constexpr int16_t PLACE_ARM_PULSES            = 750;
+constexpr float   PLACE_OPEN_CM               = 3.0f;  // the jaws open while the arm comes in this far, then close at once (AlHaitham, 17 Dec)
 constexpr uint16_t PLACE_SETTLE_MS            = 300;   // arm stopped this long before the jaws open
 // Start pose: robot facing the colony line, centred between the Observation (x = 20) and
 // Habitat (x = 42.5) zone centres, with the line ~15-16 cm ahead of the robot.

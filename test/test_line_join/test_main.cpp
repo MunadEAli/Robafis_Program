@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <unity.h>
 #include "core/line_join.h"
+#include "core/line_turn.h"
 
 using namespace linefollow;
 using State = LineJoin::State;
@@ -66,23 +67,7 @@ static Robot at(float gap, float offDeg = 0) {
     return r;
 }
 
-// nominal: the robot as measured: it must settle on the line without swinging past it.
-static void checkJoined(Robot r, bool nominal = false, LineJoin::Way way = LineJoin::Way::Arc) {
-    LineJoin j;
-    const bool spot = way == LineJoin::Way::Spot;
-    TEST_ASSERT_TRUE(r.join(j, way) == State::Done);
-    char where[80];
-    snprintf(where, sizeof where, "ultrasonic at x %.1f, axle y %.1f, backed up %.1f", r.usX, r.y, r.farX - r.x);
-    TEST_MESSAGE(where);
-    TEST_ASSERT_TRUE(r.usX < cfg::DEPOSIT_X_MIN[1]);  // still before the middle pick-up area
-    TEST_ASSERT_TRUE(spot || r.farX - r.turnX < 2.5f);        // no driving on along the line after the turn
-    if (!spot) TEST_ASSERT_FLOAT_WITHIN(1.5f, cfg::JOIN_BACK_CM, r.farX - r.x);
-    // The axle is on the line. Put down crooked, it backs up at a slight angle and ends up to 3 cm beside it.
-    TEST_ASSERT_FLOAT_WITHIN(nominal ? 1.5f : 3.0f, 35.0f, r.y);
-    TEST_ASSERT_FLOAT_WITHIN(12.0f, 0.0f, r.deg());   // facing +x
-    TEST_ASSERT_TRUE(r.ballTop < (spot ? 49.0f : 44.0f));   // the quarter circle keeps the ball out of the pick-up areas (45)
-
-    // Line following then finds the stripe and rides it.
+static Params followParams() {
     Params p{};
     p.wantEdge = Edge::LineUnderLeftEye;
     p.eyesWide = true;
@@ -104,6 +89,27 @@ static void checkJoined(Robot r, bool nominal = false, LineJoin::Way way = LineJ
     p.rescueMs = cfg::FOLLOW_RESCUE_MS;
     p.rescuePwm = cfg::FOLLOW_RESCUE_PWM;
     p.rescue2Ms = cfg::FOLLOW_RESCUE2_MS;
+    return p;
+}
+
+// nominal: the robot as measured: it must settle on the line without swinging past it.
+static void checkJoined(Robot r, bool nominal = false, LineJoin::Way way = LineJoin::Way::Arc) {
+    LineJoin j;
+    const bool spot = way == LineJoin::Way::Spot;
+    TEST_ASSERT_TRUE(r.join(j, way) == State::Done);
+    char where[80];
+    snprintf(where, sizeof where, "ultrasonic at x %.1f, axle y %.1f, backed up %.1f", r.usX, r.y, r.farX - r.x);
+    TEST_MESSAGE(where);
+    TEST_ASSERT_TRUE(r.usX < cfg::DEPOSIT_X_MIN[1]);  // still before the middle pick-up area
+    TEST_ASSERT_TRUE(spot || r.farX - r.turnX < 2.5f);        // no driving on along the line after the turn
+    if (!spot) TEST_ASSERT_FLOAT_WITHIN(1.5f, cfg::JOIN_BACK_CM, r.farX - r.x);
+    // The axle is on the line. Put down crooked, it backs up at a slight angle and ends up to 3 cm beside it.
+    TEST_ASSERT_FLOAT_WITHIN(nominal ? 1.5f : 3.0f, 35.0f, r.y);
+    TEST_ASSERT_FLOAT_WITHIN(12.0f, 0.0f, r.deg());   // facing +x
+    TEST_ASSERT_TRUE(r.ballTop < (spot ? 49.0f : 44.0f));   // the quarter circle keeps the ball out of the pick-up areas (45)
+
+    // Line following then finds the stripe and rides it.
+    Params p = followParams();
     Follower f(p);
     if (j.onStripe()) f.startOn(r.t, Edge::LineUnderLeftEye, r.deg());
     else              f.start(r.t, 0, 0, r.deg());
@@ -215,6 +221,60 @@ void test_no_line_stuck_and_gyro() {
     TEST_ASSERT_EQUAL_INT16(0, j.update(10, 0, 0, true, {false, false}).left);
 }
 
+// 180-deg turn, then follow at once, also when it rolled past the stripe (17 Dec: no turning back any more).
+static float turnAndFollow(bool left, float lag, float yOff, float offDeg, bool& rolled) {
+    Robot r{};
+    r.track = 13.0f;
+    r.gainL = 1.0f;
+    r.line  = true;
+    r.lag   = lag;
+    r.x     = 60.0f;
+    r.y     = 35.0f + yOff;
+    r.a     = (left ? 0.0f : 180.0f) * 3.14159265f / 180.0f + offDeg * 3.14159265f / 180.0f;
+    LineTurn t;
+    t.start(0, true, left);
+    float l = 0, rr = 0;                                   // wheel pulses
+    while (t.active()) {
+        r.w = t.update(r.t, static_cast<int32_t>(l), static_cast<int32_t>(rr), {r.black(0.8f), r.black(1.8f)}, r.deg(), true);
+        r.step();
+        l  += r.vl * 0.005f / cfg::DRIVE_CM_PER_PULSE;
+        rr += r.vr * 0.005f / cfg::DRIVE_CM_PER_PULSE;
+    }
+    TEST_ASSERT_TRUE(t.state() == LineTurn::State::Aligned);
+    rolled = t.rolledPast();
+    Follower f(followParams());
+    const float line = left ? 180.0f : 0.0f;
+    f.startOn(r.t, Edge::LineUnderLeftEye, r.deg(), t.lineOnFarSide());
+    float worst = 0;
+    while (f.active()) {
+        r.w = f.update(r.t, {r.black(0.8f), r.black(1.8f)}, 0, 0, r.deg());
+        r.step();
+        worst = fmaxf(worst, fabsf(r.deg() - line));
+    }
+    TEST_ASSERT_TRUE(f.result() == Result::TimeUp);        // never lost the line
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 35.0f, r.y);
+    return worst;
+}
+
+void test_follows_after_a_180_turn() {
+    int n = 0, past = 0;
+    float worst = 0;
+    for (int left = 0; left < 2; ++left)
+        for (float lag = 0.03f; lag < 0.16f; lag += 0.03f)
+            for (float y = -1.0f; y <= 1.01f; y += 0.5f)
+                for (float off = -3.0f; off <= 3.01f; off += 1.5f) {
+                    bool rolled = false;
+                    worst = fmaxf(worst, turnAndFollow(left == 1, lag, y, off, rolled));
+                    ++n;
+                    past += rolled;
+                }
+    char msg[100];
+    snprintf(msg, sizeof msg, "%d turns, %d rolled past the stripe, farthest from the line's direction %.1f deg", n, past, worst);
+    TEST_MESSAGE(msg);
+    TEST_ASSERT_TRUE(past > 20);
+    TEST_ASSERT_TRUE(worst < 20.0f);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_joins_the_line);
@@ -223,6 +283,7 @@ int main() {
     RUN_TEST(test_wheels_not_as_expected);
     RUN_TEST(test_turn_on_the_spot);
     RUN_TEST(test_stuck_while_backing);
+    RUN_TEST(test_follows_after_a_180_turn);
     RUN_TEST(test_no_line_stuck_and_gyro);
     return UNITY_END();
 }

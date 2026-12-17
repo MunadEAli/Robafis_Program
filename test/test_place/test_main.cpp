@@ -49,12 +49,26 @@ void test_places_the_cube() {
     TEST_ASSERT_TRUE(p.released());
     TEST_ASSERT_INT_WITHIN(5, cfg::PLACE_ARM_PULSES, p.openAt());
     TEST_ASSERT_TRUE(s.maxOut < cfg::PLACE_ARM_PULSES + 5);
-    TEST_ASSERT_UINT32_WITHIN(20, 1800, s.openMs);
-    TEST_ASSERT_FALSE(s.openedMoving);
-    TEST_ASSERT_UINT32_WITHIN(20, 2700, s.closeMs);   // closed again, once the arm is in
-    TEST_ASSERT_FALSE(s.closedOut);
+    TEST_ASSERT_UINT32_WITHIN(20, 1800, s.openMs);      // slow arm: 270 pulses in 1.8 s, fully open before the 285
+    TEST_ASSERT_TRUE(s.openedMoving);                   // opening while the arm comes in
+    TEST_ASSERT_UINT32_WITHIN(30, 2700, s.closeMs);
+    TEST_ASSERT_TRUE(s.closedOut);                      // and closing again straight after
     TEST_ASSERT_TRUE(s.minIn > 20.0f);          // never near the inner end
     TEST_ASSERT_EQUAL_INT16(0, s.last.arm);
+}
+
+// Fast arm: the jaws stop opening after 3 cm and close by as much as they opened (+ what was open before).
+void test_fast_arm_opens_less() {
+    Placer p;
+    Params q;
+    q.fastPwm = 200;
+    p.setParams(q);
+    Sim s;
+    TEST_ASSERT_TRUE(s.run(p) == Phase::Done);
+    TEST_ASSERT_UINT32_WITHIN(40, 285 / 0.3f, s.openMs);   // 3 pulses per 10 ms
+    TEST_ASSERT_UINT32_WITHIN(40, s.openMs + 900, s.closeMs);
+    TEST_ASSERT_TRUE(s.maxOut < 746 + 5);
+    TEST_ASSERT_TRUE(s.minIn > 25.0f);
 }
 
 void test_stuck_going_out_keeps_the_cube() {
@@ -95,6 +109,7 @@ void test_stop() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_places_the_cube);
+    RUN_TEST(test_fast_arm_opens_less);
     RUN_TEST(test_stuck_going_out_keeps_the_cube);
     RUN_TEST(test_stuck_coming_in_stops_pushing);
     RUN_TEST(test_stop);

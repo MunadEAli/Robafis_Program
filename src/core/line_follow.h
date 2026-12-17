@@ -181,12 +181,13 @@ public:
     }
 
     // Begins following at once, without the search: the robot is on that edge of the stripe, or just
-    // beside it on the white side.
-    void startOn(uint32_t now, Edge edge, float headingDeg = 0.0f) {
+    // beside it on the white side. farSide: the line is past the "in" eye instead (between the eyes), turn back hard.
+    void startOn(uint32_t now, Edge edge, float headingDeg = 0.0f, bool farSide = false) {
         start(now, 0, 0, headingDeg);
         edge_         = edge;
         phase_        = Phase::Follow;
-        place_        = Place::OnEdge;
+        place_        = farSide ? Place::OffFar : Place::OnEdge;
+        near_         = !farSide;
         lastRecovery_ = now;
         headingStart_ = headingDeg;
     }

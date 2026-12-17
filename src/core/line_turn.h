@@ -10,16 +10,18 @@ namespace linefollow {
 // and the optical line sensor determines where wheel power is cut and verified.
 class LineTurn {
 public:
-    enum class State : uint8_t { Idle, Brake, Spin, Verify, Back, Aligned, Missed, Fault };
+    enum class State : uint8_t { Idle, Brake, Spin, Verify, Aligned, Missed, Fault };
 
     State state() const { return state_; }
     bool active() const {
-        return state_ == State::Brake || state_ == State::Spin || state_ == State::Verify ||
-               state_ == State::Back;
+        return state_ == State::Brake || state_ == State::Spin || state_ == State::Verify;
     }
     void cancel() { state_ = State::Idle; }
     bool usesGyro() const { return gyro_; }
-    uint8_t backs() const { return backs_; }   // times it had to turn back onto the stripe
+    // ALIGNED, but rolled on past the stripe after the wheels stopped. The line is then on the robot's right after
+    // a left turn (between the eyes: the follower's far side), on its left after a right turn (the near side).
+    bool rolledPast() const { return rolledPast_; }
+    bool lineOnFarSide() const { return rolledPast_ && dir_ > 0; }
     // Degrees turned since the start, + in the direction of the turn.
     float angle(float heading) const { return dir_ * (heading - heading0_); }
 
@@ -29,8 +31,7 @@ public:
         since_ = now;
         state_ = State::Brake;
         cleared_ = candidate_ = false;
-        backs_ = 0;
-        move_  = dir_;
+        rolledPast_ = false;
     }
 
     Wheels update(uint32_t now, int32_t left, int32_t right, Eyes eyes,
@@ -50,39 +51,11 @@ public:
         }
         const float degrees = angle(heading);
         if (state_ == State::Verify) {
-            if (gyro_ && (degrees < cfg::LINE_TURN_MIN_DEG || degrees > cfg::LINE_TURN_MAX_DEG))
-                candidate_ = false;
-            if (!target) candidate_ = false;
             if (now - since_ < cfg::LINE_TURN_SETTLE_MS) return {0, 0};
-            if (target && candidate_) {
-                state_ = State::Aligned;
-            } else if (backs_ < cfg::LINE_TURN_BACKS) {   // rolled past it: slowly back
-                ++backs_;
-                move_     = -move_;
-                since_    = now;
-                backFrom_ = degrees;
-                backL_    = left;
-                candidate_ = false;
-                state_    = State::Back;
-            } else {
-                state_ = State::Missed;
-            }
+            const bool turned = !gyro_ || (degrees >= cfg::LINE_TURN_MIN_DEG && degrees <= cfg::LINE_TURN_MAX_DEG);
+            rolledPast_ = !target;
+            state_      = turned ? State::Aligned : State::Missed;
             return {0, 0};
-        }
-        if (state_ == State::Back) {
-            if (target && candidate_) {
-                since_ = now;
-                state_ = State::Verify;
-                return {0, 0};
-            }
-            candidate_ = target;
-            const float   moved = gyro_ ? degrees - backFrom_ : (left - backL_) / cfg::SPIN_PULSES_PER_DEG;
-            if (now - since_ >= cfg::LINE_TURN_BACK_MS || moved > cfg::LINE_TURN_BACK_DEG ||
-                moved < -cfg::LINE_TURN_BACK_DEG) {
-                state_ = State::Missed;
-                return {0, 0};
-            }
-            return {static_cast<int16_t>(-move_ * cfg::TURN_PWM), static_cast<int16_t>(move_ * cfg::TURN_PWM)};
         }
         if (state_ != State::Spin) return {0, 0};
         const int32_t l = dir_ * (l0_ - left), r = dir_ * (right - r0_);
@@ -121,10 +94,7 @@ private:
     int32_t  l0_       = 0;
     int32_t  r0_       = 0;
     float    heading0_ = 0.0f;
-    float    backFrom_ = 0.0f;   // where a turn back started: deg, left wheel pulses
-    int32_t  backL_    = 0;
-    int8_t   move_     = 1;      // direction of the last move, + = left
-    uint8_t  backs_    = 0;
+    bool     rolledPast_ = false;
     bool     gyro_     = false;
     int8_t   dir_      = 1;      // +1 turns left, -1 right
     bool     cleared_  = false;

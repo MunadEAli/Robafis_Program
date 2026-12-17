@@ -559,21 +559,11 @@ void test_turn_ignores_early_black_and_verifies_after_coast() {
     auto overshoot = turn;
     turn.update(1600, -n - 5, n + 5, BW);
     TEST_ASSERT_TRUE(turn.state() == LineTurn::State::Aligned);
-    // Rolled past the stripe: turns slowly back (it was a left turn, so to the right) until it has it.
-    overshoot.update(1600, -n - 10, n + 10, WW);
-    TEST_ASSERT_TRUE(overshoot.state() == LineTurn::State::Back);
-    auto lost = overshoot;
-    auto w = overshoot.update(1605, -n - 10, n + 10, WW);
-    TEST_ASSERT_TRUE(w.left > 0 && w.right < 0);
-    overshoot.update(1700, -n - 2, n + 2, BW);
-    TEST_ASSERT_EQUAL_INT16(0, overshoot.update(1705, -n - 2, n + 2, BW).left);
-    overshoot.update(2000, -n, n, BW);
+    TEST_ASSERT_FALSE(turn.rolledPast());
+    // Rolled past the stripe: done all the same, no turning back. After a left turn the line is on the far side.
+    TEST_ASSERT_EQUAL_INT16(0, overshoot.update(1600, -n - 10, n + 10, WW).left);
     TEST_ASSERT_TRUE(overshoot.state() == LineTurn::State::Aligned);
-    TEST_ASSERT_EQUAL_UINT8(1, overshoot.backs());
-    // Not there either: gives up.
-    lost.update(1700, -n, n, WW);
-    TEST_ASSERT_EQUAL_INT16(0, lost.update(1600 + cfg::LINE_TURN_BACK_MS, -n + 8, n - 8, WW).left);
-    TEST_ASSERT_TRUE(lost.state() == LineTurn::State::Missed);
+    TEST_ASSERT_TRUE(overshoot.rolledPast() && overshoot.lineOnFarSide());
 }
 
 void test_turn_missing_line_and_stuck_sensor() {

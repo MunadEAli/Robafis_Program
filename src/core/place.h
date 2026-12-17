@@ -5,9 +5,10 @@
 // pulses from the arm's inner end, arm + = OUT, grip + = CLOSE, the arm never goes into its inner end.
 //   OUT      arm OUT to outPulses
 //   SETTLE   arm stopped for settleMs, so the cube does not swing when it is let go
-//   OPEN     jaws OPEN for openMs (never more than they are closed: the caller counts that)
-//   RETRACT  arm IN to inPulses
-//   CLOSE    jaws CLOSE for closeMs: open, they stand in front of the ultrasonic
+//   RETRACT  jaws OPEN and, at the same time, arm IN to inPulses (AlHaitham, 17 Dec: fully closed is only just enough to
+//            hold a cube, so it is free as soon as they start to open). Once the arm has come in openPulses, or after openMs
+//            (never more than they are closed: the caller counts that), the jaws CLOSE again
+//   CLOSE    arm in: the jaws finish closing (open, they stand in front of the ultrasonic)
 // If the arm gets stuck or takes too long on the way out, the cube is NOT let go: the arm comes back
 // in with it, then it is FAILED.
 
@@ -16,7 +17,7 @@
 
 namespace place {
 
-enum class Phase : uint8_t { Idle, Out, Settle, Open, Retract, Close, Done, Failed };
+enum class Phase : uint8_t { Idle, Out, Settle, Retract, Close, Done, Failed };
 enum class Why : uint8_t { None, Stuck, Timeout, Stopped };
 
 struct Params {
@@ -26,7 +27,10 @@ struct Params {
     long     outPulses   = 746;    // where the cube is let go
     long     inPulses    = 30;     // IN moves stop here: never into the inner end (0)
     uint16_t settleMs    = 300;
-    uint16_t closeMs     = 2700;   // the empty jaws, from fully open
+    uint16_t closeMs     = 2700;   // the empty jaws, from fully open; less if they did not open that far
+    long     openPulses  = 285;    // the jaws stop opening when the arm has come in this far
+    int16_t  fastPwm     = 0;      // arm, both ways, except for the last slowPulses; 0 = always outPwm, inPwm
+    long     slowPulses  = 100;
     uint8_t  movedPulses = 2;      // moved at least this much: still moving
     uint16_t stuckMs     = 400;    // driven, no move for this long = stuck
     uint32_t phaseMaxMs  = 8000;   // any arm phase longer than this: something is wrong
@@ -40,6 +44,7 @@ public:
         why_      = Why::None;
         released_ = false;
         openMs_   = openMs;
+        opening_  = closing_ = false;
         openAt_   = 0;
         endAt_    = 0;
         pos_ = lastPos_ = pos;
@@ -62,10 +67,9 @@ public:
         pos_ = pos;
         step(now);
         pick::Out o;
-        if (phase_ == Phase::Out)     o.arm  = p_.outPwm;
-        if (phase_ == Phase::Open)    o.grip = -p_.gripPwm;
-        if (phase_ == Phase::Retract) o.arm  = -p_.inPwm;
-        if (phase_ == Phase::Close)   o.grip = p_.gripPwm;
+        if (phase_ == Phase::Out)     o.arm = pick::armSpeed(p_.outPulses - pos_, p_.slowPulses, p_.outPwm, p_.fastPwm);
+        if (phase_ == Phase::Retract) o.arm = -pick::armSpeed(pos_ - p_.inPulses, p_.slowPulses, p_.inPwm, p_.fastPwm);
+        if (active()) o.grip = opening_ ? -p_.gripPwm : closing_ ? p_.gripPwm : 0;
         return o;
     }
 
@@ -88,7 +92,21 @@ private:
         phase_ = why_ == Why::None ? Phase::Done : Phase::Failed;
     }
 
+    void jaws(uint32_t now) {
+        const uint32_t t = now - jawsMs_;
+        if (opening_ && (t >= openMs_ || openAt_ - pos_ >= p_.openPulses || pos_ <= p_.inPulses)) {
+            opening_ = false;
+            closing_ = true;
+            jawsMs_  = now;
+            const uint32_t left = t < openMs_ ? openMs_ - t : 0;   // this much they did not open
+            closeFor_ = p_.closeMs > left ? p_.closeMs - left : 0;
+        } else if (closing_ && t >= closeFor_) {
+            closing_ = false;
+        }
+    }
+
     void step(uint32_t now) {
+        jaws(now);
         const uint32_t inPhase = now - phaseMs_;
         const bool     stuck   = now - lastMoveMs_ >= p_.stuckMs;
         const bool     late    = inPhase >= p_.phaseMaxMs;
@@ -105,11 +123,10 @@ private:
                 if (inPhase >= p_.settleMs) {
                     openAt_   = pos_;
                     released_ = true;
-                    enter(Phase::Open, now);
+                    opening_  = true;
+                    jawsMs_   = now;
+                    enter(Phase::Retract, now);
                 }
-                break;
-            case Phase::Open:
-                if (inPhase >= openMs_) enter(Phase::Retract, now);
                 break;
             case Phase::Retract:
                 if (pos_ <= p_.inPulses) {
@@ -121,7 +138,7 @@ private:
                 }
                 break;
             case Phase::Close:
-                if (inPhase >= p_.closeMs) finish();
+                if (!opening_ && !closing_) finish();
                 break;
             default:
                 break;
@@ -132,6 +149,8 @@ private:
     Phase    phase_      = Phase::Idle;
     Why      why_        = Why::None;
     bool     released_   = false;
+    bool     opening_    = false, closing_ = false;
+    uint32_t jawsMs_     = 0, closeFor_ = 0;
     uint16_t openMs_     = 0;
     uint32_t phaseMs_    = 0;
     uint32_t lastMoveMs_ = 0;
