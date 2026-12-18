@@ -181,6 +181,17 @@ constexpr uint16_t COLOR_VALID_WAIT_MS = 250;    // no VALID for this long: read
 // subtracting it lost blue (10 Dec evening). Each reading is fitted as part background + a cube colour
 // (color_id.h classifyMix); the limits below were set on that day's log (blue, yellow, red picks).
 constexpr uint8_t  COLOR_BASE_READINGS = 2;
+// The plain mat's background (LED on minus off, gain x16; mean of 4 searches on 18 Dec, logs/device-monitor-261218-020509.log: they
+// were within 8 % of each other in colour). A background measured while searching must look like it, else this one is used: taken
+// over a blue cube the mat came out "yellow" and the arm went to the mat (2 runs); over a deposit's edge line it was 3-5x brighter.
+constexpr float    COLOR_MAT_BASE[4]   = {4643.0f, 7970.0f, 5244.0f, 846.0f};
+constexpr float    COLOR_MAT_RATIO_TOL = 0.15f;  // R/C, G/C, B/C within 15 % (the mat: 8 %; over the cube's edge: 31 %)
+constexpr float    COLOR_MAT_C_LOW     = 0.6f;   // C within 0.6..1.6 x the mat's (the edge line: 2.7-5.2 x)
+constexpr float    COLOR_MAT_C_HIGH    = 1.6f;
+// No background after this long (from when it was wanted), or a SATURATED reading meanwhile: something bright is under the sensor,
+// so the mat's stored background is used. 18 Dec (AlHaitham): a yellow cube right under the sensor saturates it (G 64909), every
+// reading was refused, and the robot stood blinking until the side search's 8 s limit ("a step took too long"); a close cube 2.5 s.
+constexpr uint16_t COLOR_BASE_WAIT_MS  = 1000;
 constexpr float    COLOR_MAX_MIX_ERR   = 0.12f;  // worse fit (relative error) = not a cube (cubes 0.01-0.11)
 constexpr float    COLOR_MIN_MIX_RATIO = 1.8f;   // the next colour must fit this many times worse (cubes 1.9+)
 constexpr float    COLOR_MIN_CUBE_C    = 120.0f; // less clear light from the cube = not one (cubes 120-1600)
@@ -358,6 +369,10 @@ constexpr uint16_t PICK_YAW_SETTLE_MS   = 150;    // pause after each pulse befo
 // Far end, past the place heard: 2 cm for the nearest possible cube, 6 cm for the farthest (AlHaitham, 17 Dec; 9, then 7-8 were too
 // much). The deposit's near and far edges are 3 and 23 cm from the ultrasonic. If the colour is already strongest there, the cube
 // is farther ahead, and only then the robot looks farther, at most SIDE_MORE_CM (2 of 7 picks had it 6.0 and 6.6 cm ahead).
+// The cube's middle is this much farther along the line than the scan says. 17 Dec evening (logs hmi-...T221537 and T225432): the side
+// search found all 8 blue cubes 2.6-5.4 cm (mean 3.6) farther along; in the afternoon 1-4 cm before it. Something changed in between
+// (the ultrasonic hears an echo at ~9-10 cm on almost every reading since then): check how far the ultrasonic is ahead of the jaws.
+constexpr float    SCAN_CUBE_LATER_CM   = 3.5f;
 constexpr float    SIDE_AHEAD_NEAR_CM   = 2.0f;
 constexpr float    SIDE_AHEAD_FAR_CM    = 6.0f;
 constexpr float    DEPOSIT_NEAR_US_CM   = 3.0f;
@@ -377,9 +392,11 @@ constexpr int16_t  SIDE_GO_PWM          = 100;
 constexpr int16_t  SIDE_BACK_PWM        = 40;     // ~7 cm/s: a colour reading every ~1.2 cm
 constexpr float    SIDE_HEADING_KP      = 4.0f;   // PWM per deg: the gyro keeps the line's direction
 constexpr float    SIDE_HEADING_LIMIT   = 15.0f;
-// No gyro reading for this long: give up. Not LINE_GYRO_GAP_MS (60): the messages printed when a cube is found
-// block the program for longer than that, and the search cancelled itself at its first step (17 Dec).
-constexpr uint16_t SIDE_GYRO_GAP_MS     = 400;
+// No gyro for this long: give up. The IMU drops out for ~0.25 s and comes back by itself (it is set up again every IMU_RETRY_MS):
+// 17 Dec, 3 searches ended at its first failed read, 1.5-3.5 s into the pick, while the arm moved. Until then the side search goes
+// on without steering, and the line join, the line search and the turns on the spot stand still and wait (18 Dec: all of them).
+// The 180-deg turn goes on by the encoders. (Before: 400 ms of no reading, and any failed read at once.)
+constexpr uint16_t GYRO_LOST_MS         = 1500;
 // Measured by AlHaitham, 17 Dec, arm fully in: colour sensor ~8 cm out, ultrasonic ~2 cm out; the sensor is 1.5 cm ahead
 // of the jaw tips. A corner of a cube tilted by 30 deg is 2.2-2.5 cm nearer than the distance heard: tips 2 cm short pushed the cube along
 // (17 Dec); 3.5 cm short was too far to see it well (AlHaitham, 17 Dec). So 2.5 cm: the sensor is then 1 cm short of a straight cube.
@@ -391,8 +408,9 @@ constexpr float    SIDE_TIPS_SHORT_2_CM         = 1.5f;
 // The grab: the cube's middle is (distance heard + half a cube) away, towards where the colour sensor found it.
 constexpr float    SIDE_SENSOR_AHEAD_OF_JAWS_CM = 3.5f;   // the jaws' middle, along the arm (AlHaitham, 16 Dec)
 constexpr float    SIDE_HALF_CUBE_CM            = 1.5f;
-constexpr float    SIDE_GRAB_SHORT_CM           = 1.7f;   // jaws' middle this much before the cube's: the pick that works (17 Dec:
-                                                          // heard at 10.4 cm, jaws closed at 727 pulses)
+constexpr float    SIDE_GRAB_SHORT_CM           = 0.7f;   // jaws' middle this much before the cube's. 1.7 until 18 Dec (17 Dec: heard at
+                                                          // 10.4 cm, closed at 727 pulses, worked); 18 Dec a pick placed right closed
+                                                          // short of the cube: 1 cm deeper (AlHaitham)
 
 // ---------- Wheels desk test (hw_wheels) ----------
 // The wheels keep turning until s or space; this is only a safety net if nobody stops them.
@@ -624,6 +642,20 @@ constexpr float   LINE_EYES_AHEAD_OF_AXLE_CM  = 12.0f;   // measured 8 Dec (Muna
 constexpr float   GRIP_AHEAD_OF_AXLE_CM       = 8.25f;   // jaws' middle, measured 8-8.5 (AlHaitham, 15 Dec)
 constexpr float   US_AHEAD_OF_AXLE_CM         = GRIP_AHEAD_OF_AXLE_CM + GRIP_BEHIND_US_CM;
 constexpr float   AUTOTEST_PLACE_X_CM         = ZONE_X[1] + GRIP_AHEAD_OF_AXLE_CM;   // heading -x: jaws at Habitat's middle
+// Close cube (src/core/close_cube.h, AlHaitham 17 Dec): heard nearer than CLOSE_CUBE_CM, the cube is level with the gripper and the side
+// search's drive past it pushes it sideways. Then the robot backs up, turns right on the spot until the arm points at it, and runs
+// the side search along that heading; after the pick it drives back and turns back to the line.
+// Before the turn the arm goes out to CLOSE_BASE_PULSES and the colour sensor measures the background there, far from the cube:
+// measured on the way (as for other cubes) the sensor was right in front of the cube, and a blue cube was read as yellow (17 Dec).
+constexpr float   CLOSE_CUBE_CM               = 8.0f;
+constexpr float   US_LEFT_OF_AXLE_CM          = 7.0f;    // the ultrasonic's face, left of the axle's middle (AlHaitham, 18 Dec; 9 was derived)
+constexpr long    CLOSE_BASE_PULSES           = 130;     // the background place: past PICK_LOOK_FROM_PULSES (the robot's own parts)
+constexpr float   CLOSE_BASE_CLEAR_CM         = 4.5f;    // ...with the colour sensor this far from the cube's middle along the line
+constexpr uint16_t CLOSE_BASE_MAX_MS          = 2500;
+constexpr float   JAWS_HALF_OPEN_CM           = 3.25f;   // open jaws ~6.5 cm apart (17 Dec)
+constexpr float   CLOSE_CLEAR_CM              = 1.0f;    // nothing on the gripper nearer than this to the cube in the turn, at any tilt
+constexpr float   CLOSE_MAX_BACK_CM           = 10.0f;
+constexpr float   CLOSE_MAX_TURN_DEG          = 45.0f;
 constexpr float   AUTOTEST_MAX_X_CM           = 104.0f;  // no cube by then: stop (the front is at 123 of 130)
 constexpr float   AUTOTEST_X_MARGIN_CM        = 4.0f;    // a cube seen this far outside a pick-up area still counts
 constexpr float   AUTOTEST_ZONE_STOP_CM       = 1.0f;    // stops following this much before the place

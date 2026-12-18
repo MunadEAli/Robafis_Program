@@ -37,10 +37,9 @@ public:
     Wheels update(uint32_t now, int32_t left, int32_t right, Eyes eyes,
                   float heading = 0.0f, bool fresh = false) {
         if (state_ == State::Brake && now - since_ < cfg::LINE_TURN_SETTLE_MS) return {0, 0};
-        if (active() && gyro_ && !fresh) {
-            state_ = State::Fault;
-            return {0, 0};
-        }
+        // The gyro dropped out (it comes back by itself after ~0.25 s): go on by the encoders, which count from the start of the
+        // turn too, instead of failing the turn (18 Dec, AlHaitham: be less fragile to short gyro dropouts).
+        if (active() && gyro_ && !fresh) gyro_ = false;
         const bool target = eyes.leftBlack && !eyes.rightBlack;
         if (state_ == State::Brake) {
             heading0_ = heading;

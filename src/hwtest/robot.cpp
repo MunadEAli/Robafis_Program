@@ -112,6 +112,7 @@
 #include "core/line_turn.h"
 #include "core/pick.h"
 #include "core/side_search.h"
+#include "core/close_cube.h"
 #include "core/place.h"
 #include "core/autotest.h"
 #include "core/frame_text.h"
@@ -222,6 +223,11 @@ bool     level       = false;
 
 bool gyroFresh(uint32_t now) {
     return imuOk && calibrated && now - lastImuMs <= cfg::LINE_GYRO_GAP_MS;
+}
+
+// Fresh, or dropped out less than GYRO_LOST_MS ago after a good calibration: it is set up again by itself, so wait for it (18 Dec).
+bool gyroSoon(uint32_t now) {
+    return gyroFresh(now) || (imuDropped && now - lastImuMs <= cfg::GYRO_LOST_MS);
 }
 
 // I2C: the IMU and the colour sensor share the bus (ports 6, 7 and 8), each at its own address.
@@ -476,10 +482,27 @@ place::Placer placer;
 bool armHoming = false;             // the HMI brings the arm in, by the encoder (updateArmHome)
 sidesearch::SideSearch side;        // after a cube stop: looks for the cube with the colour sensor, along the line
 bool sideBroke = false;             // the last search was cut short: the auto-test stops, it must not just drive on
+float sideDir = 0.0f;               // the heading the side search keeps (the line's, or the close cube's turned one)
 colorid::Colour sideColour = colorid::Colour::None;   // the strongest reading of the side search
 long grabAt     = 0;                // after a side search that found the cube: the arm position to grip at, 0 = look for it
 bool pickArmOut = false;            // the next pick goes on from where the side search left the arm, jaws open
-bool armBusy() { return picker.active() || placer.active() || armHoming || side.active(); }   // something drives the arm by itself
+// A close cube (cfg::CLOSE_CUBE_CM): where the robot is in the sequence.
+//   Retreat  along the line to where it can turn safely; meanwhile the arm goes out a little (cfg::CLOSE_BASE_PULSES)
+//   Base     stands there until the colour sensor has measured the background, far from the cube
+//   Aim      turns right on the spot   Picking  side search and pick   Undo, Unaim  back onto the line
+enum class Close : uint8_t { Idle, Retreat, Base, Aim, Picking, Undo, Unaim };
+Close    closePhase   = Close::Idle;
+float    closeTurnDeg = 0.0f;    // + = right of the line
+float    closeDist    = 0.0f;    // after the turn: the cube's face from the ultrasonic's face, along the arm
+float    closeAimX    = 0.0f;    // alignX() where it turned: it drives back there after the pick
+bool     closeFollow  = false;   // follow the line on once back on it (not in the auto-test)
+bool     closeBaseKept = false;  // the background is measured: the side search keeps it
+uint32_t closeBaseMs  = 0;
+bool  closeOn() { return closePhase != Close::Idle; }
+void  closeEnd() { closePhase = Close::Idle; closeBaseKept = false; }
+bool  closeArm() { return closePhase == Close::Retreat || closePhase == Close::Base; }   // the arm goes out to the background place
+bool  closeWantsBase();
+bool armBusy() { return picker.active() || placer.active() || armHoming || side.active() || closeArm(); }   // something drives the arm by itself
 bool pickOn  = cfg::PICK_DEFAULT;   // P: pick after each cube line-up
 bool holding = false;               // the jaws hold a cube: line following goes past other cubes
 
@@ -741,7 +764,8 @@ bool updateScan(uint32_t now) {
     lastScanMs = now;
     const float x   = travelledCm() - scanX0;
     const float cm  = usCm();
-    const float hdg = (gyroRun && gyroFresh(now)) ? headingDeg : headingEncDeg();
+    // While the gyro is away its heading stays where it was; the encoders' heading counts from another zero (18 Dec).
+    const float hdg = gyroRun ? headingDeg : headingEncDeg();
     out.print(F("U,"));
     out.print(now);
     out.print(',');
@@ -794,8 +818,16 @@ bool updateScan(uint32_t now) {
 // 3. CHECK: the line-up again (turning on the spot can move the robot a little; usually 0 moves).
 // One Aligner does all three, in cm (1, 3) or degrees (2). Plain PWM, NOT the wheel speed control:
 // its trims are learned for line following, and these short slow moves would teach it wrong ones.
-enum class Step : uint8_t { None, LineUp, Turn, Check, Zone, Nudge };   // Nudge: back to the cube's middle while the arm goes out
-// Zone: the auto-test's last cm to Habitat
+enum class Step : uint8_t { None, LineUp, Turn, Check, Zone, Nudge, Retreat, Aim, Undo, Unaim };
+// Nudge: back to the cube's middle while the arm goes out. Zone: the auto-test's last cm to Habitat.
+// Retreat, Aim, Undo, Unaim: a close cube (src/core/close_cube.h): back up, turn right at it, then after the pick
+// drive back to where it turned and turn back to the line's heading.
+bool turning(Step s) { return s == Step::Turn || s == Step::Aim || s == Step::Unaim; }   // in degrees, on the spot
+bool closeStep(Step s) { return s == Step::Retreat || s == Step::Aim || s == Step::Undo || s == Step::Unaim; }
+
+void  closeStepEnded(uint32_t now, Step s, bool done, float toGo);
+void  closeAfterPick(uint32_t now);
+void  closeBack(uint32_t now);
 align::Aligner mover;
 Step         step            = Step::None;
 bool         alignOn         = cfg::ALIGN_DEFAULT;        // j switches the whole thing
@@ -864,19 +896,19 @@ const __FlashStringHelper* alignStateName(align::State s) {
 
 float alignX() { return travelledCm() - scanX0; }   // same x as the scan's U lines
 
-float stepPos() { return step == Step::Turn ? straightenHeading() : alignX(); }
+float stepPos() { return turning(step) ? straightenHeading() : alignX(); }
 
 // + = forward (line-up, check) or + = turn left on the spot (straighten). Plain PWM, wheel signs.
 void stepDrive(int16_t req) {
-    const int16_t left = step == Step::Turn ? -req : req;
+    const int16_t left = turning(step) ? -req : req;
     pwm[0] = left * wheelSign[0];
     pwm[1] = req * wheelSign[1];
-    if (step != Step::Nudge) pwm[2] = 0;   // the arm stays off while the wheels drive
+    if (step != Step::Nudge && step != Step::Retreat) pwm[2] = 0;   // the arm stays off while the wheels drive
     applyPwm();
 }
 
 void printStepLine(uint32_t now, float pos, int16_t req) {
-    out.print(step == Step::Turn ? F("S,") : F("A,"));
+    out.print(turning(step) ? F("S,") : F("A,"));
     out.print(now);
     out.print(',');
     out.print(alignStateName(mover.state()));
@@ -894,7 +926,9 @@ void printStepLine(uint32_t now, float pos, int16_t req) {
 void beginStep(uint32_t now, Step s, float target) {
     stopSpeedCtl();
     step = s;
-    mover.setParams(s == Step::Turn ? turnParams() : lineUpParams());
+    align::Params p = turning(s) ? turnParams() : lineUpParams();
+    if (s == Step::Aim || s == Step::Unaim) p.maxCm = cfg::CLOSE_MAX_TURN_DEG + 10.0f;
+    mover.setParams(p);
     mover.start(target, stepPos(), now);
     stepStartMs     = now;
     lastStepMs      = now;
@@ -919,9 +953,11 @@ void finishCube(uint32_t now) {
     if (!pickOn) return;
     if (!lineUpOk && !pickArmOut) {
         out.println(F("# pick: skipped, the line-up did not end DONE (0 picks from here anyway)"));
+        if (closeOn()) closeBack(now);
         return;
     }
-    startPick(now, !autoTest.active(), true);   // the auto-test turns round instead of following on
+    if (!startPick(now, !autoTest.active() && !closeOn(), true) && closeOn()) closeBack(now);   // the auto-test turns round instead of following on;
+                                                              // a close cube: first back onto the line
 }
 
 void endStep(uint32_t now, const __FlashStringHelper* why);
@@ -981,13 +1017,16 @@ void endStep(uint32_t now, const __FlashStringHelper* why) {
     step = Step::None;
     const bool  done = mover.state() == align::State::Done;
     const float toGo = mover.target() - pos;
-    const bool  turn = s == Step::Turn;
-    out.print(turn ? F("# straighten ") : (s == Step::Check ? F("# check ") : s == Step::Zone ? F("# Habitat ") : F("# line-up ")));
+    const bool  turn = turning(s);
+    out.print(closeStep(s) ? F("# close cube ") : turn ? F("# straighten ")
+              : (s == Step::Check ? F("# check ") : s == Step::Zone ? F("# Habitat ") : F("# line-up ")));
     if (why) {   // a key: stop here
         out.print(F("stopped: "));
         out.println(why);
+        closeEnd();
         return;
     }
+    if (closeStep(s)) return closeStepEnded(now, s, done, toGo);
     if (done) {
         out.print(F("DONE: "));
         if (turn) {
@@ -1032,17 +1071,21 @@ void endStep(uint32_t now, const __FlashStringHelper* why) {
 }
 
 bool startSide(uint32_t now);
+bool startClose(uint32_t now);
 
 // A CUBE has stopped line following: start the line-up (then turn back to the IMU heading logged
 // at the cube's centre, and check).
 void startAfterCube(uint32_t now, const scan::Object& o) {
     ++cubeStops;
-    cubeX       = o.centre();
+    cubeX       = o.centre() + cfg::SCAN_CUBE_LATER_CM;
     cubeDist    = o.dist;
     lineDir     = o.centerHeading;
-    lineDirGyro = gyroRun && gyroFresh(now);
+    lineDirGyro = gyroRun && gyroSoon(now);
     lineDirOk   = true;
     sideBroke   = false;
+    sideDir     = lineDir;
+    closeEnd();
+    if (pickOn && cubeDist < cfg::CLOSE_CUBE_CM && startClose(now)) return;   // false: as for any other cube
     if (pickOn && startSide(now)) return;   // false: no gyro or colour sensor, then line up where the ultrasonic heard it
     const long walkedPulses = static_cast<long>((alignX() - cubeX) / cfg::DRIVE_CM_PER_PULSE + 0.5f);
     beginStep(now, Step::LineUp, cubeX + cfg::GRIP_BEHIND_US_CM);
@@ -1070,8 +1113,13 @@ void startAfterCube(uint32_t now, const scan::Object& o) {
 void updateStep(uint32_t now) {
     if (step == Step::None || now - lastStepMs < cfg::ALIGN_PERIOD_MS) return;
     lastStepMs = now;
+    if (turning(step) && lineDirGyro && !gyroFresh(now)) {   // a turn by the gyro: wait for it, never turn blind (18 Dec: every turn)
+        stepDrive(0);
+        if (now - lastImuMs > cfg::GYRO_LOST_MS) endStep(now, F("the gyro does not answer"));
+        return;
+    }
     const float pos = stepPos();
-    if (step == Step::Turn && turnBrakeDir != 0) {
+    if (turning(step) && turnBrakeDir != 0) {
         const bool stillSpinning = lineDirGyro && gyroFresh(now)
                                 && (turnBrakeDir * yawRateDegS > cfg::TURN_BRAKE_STOP_DPS);
         if (stillSpinning && static_cast<int32_t>(now - turnBrakeEndMs) < 0) {
@@ -1082,7 +1130,7 @@ void updateStep(uint32_t now) {
         stepDrive(0);
     }
     const int16_t req = mover.update(pos, now);
-    if (step == Step::Turn) {
+    if (turning(step)) {
         if (mover.state() == align::State::Move && req != 0) {
             turnLastDir = req > 0 ? 1 : -1;
         } else if (lastStepState == align::State::Move && mover.state() == align::State::Settle
@@ -1305,6 +1353,10 @@ void updateFollow(uint32_t now) {
     if (!follower.active() || now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
     lastFollowMs = now;
     if (follower.phase() == linefollow::Phase::Search && gyroRun && !gyroFresh(now)) {
+        if (gyroSoon(now)) {   // a short dropout: stand still and wait for it (18 Dec)
+            driveWheels(0, 0, now);
+            return;
+        }
         follower.stop(now);
     }
     linefollow::Wheels w =
@@ -1405,6 +1457,10 @@ void updateJoin(uint32_t now) {
     if (!joiner.active() || now - lastFollowMs < cfg::FOLLOW_PERIOD_MS) return;
     lastFollowMs = now;
     using State = linefollow::LineJoin::State;
+    if (gyroRun && !gyroFresh(now) && gyroSoon(now)) {   // a short dropout: stand still and wait for it (18 Dec)
+        driveWheels(0, 0, now);
+        return;
+    }
     const float dist    = travelledCm();
     const float heading = joinHeading();
     const auto  eyes    = readEyes();
@@ -1681,9 +1737,11 @@ void ledEngineStop() {
     ledSet(true);
 }
 
+uint32_t baseWantMs = 0;   // when the background was first wanted (0 = not yet)
 void ledBaseReset() {
     for (uint8_t i = 0; i < 4; ++i) ledBase[i] = 0.0f;
     ledBaseN = 0;
+    baseWantMs = 0;
 }
 
 // While the engine runs: wait for VALID, read the finished measurement, switch the LEDs and
@@ -1751,7 +1809,8 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
     }
     // The first good readings (pick: once the arm is out a little; C live: at once) = the background.
     bool baseReading = false;
-    const bool wantBase = side.active() ? side.wantsBase() : picker.wantsColour() ? picker.arm() >= cfg::PICK_LOOK_FROM_PULSES : colourLive;
+    const bool wantBase = closeArm() ? closeWantsBase() : side.active() ? side.wantsBase()
+                        : picker.wantsColour() ? picker.arm() >= cfg::PICK_LOOK_FROM_PULSES : colourLive;
     if (wantBase && ledBaseN < cfg::COLOR_BASE_READINGS && trusted && !sat) {
         for (uint8_t i = 0; i < 4; ++i) ledBase[i] += d[i] / cfg::COLOR_BASE_READINGS;
         ++ledBaseN;
@@ -1763,6 +1822,24 @@ bool ledEngineStep(uint32_t now, colorid::Colour& colour) {
                 out.print(i < 3 ? ',' : ' ');
             }
             out.println(F("- each reading = part of it + a cube colour"));
+            // Searching for a cube: it must be the plain mat, not a cube or a deposit's edge line under the sensor (18 Dec).
+            if (!colourLive && !colorid::looksLikeMat(ledBase, cfg::COLOR_MAT_BASE, cfg::COLOR_MAT_RATIO_TOL,
+                                                      cfg::COLOR_MAT_C_LOW, cfg::COLOR_MAT_C_HIGH)) {
+                for (uint8_t i = 0; i < 4; ++i) ledBase[i] = cfg::COLOR_MAT_BASE[i];
+                out.println(F("# colour: that is NOT the plain mat (a cube or an edge under the sensor): using the mat's stored background"));
+            }
+        }
+    }
+    // Searching, but no background yet: a saturated reading, or none accepted for COLOR_BASE_WAIT_MS = something bright under the
+    // sensor (a yellow cube right under it, 18 Dec). Then the mat's stored background, instead of waiting until the step times out.
+    if (wantBase && !colourLive && ledBaseN < cfg::COLOR_BASE_READINGS) {
+        if (baseWantMs == 0) baseWantMs = now;
+        if (sat || now - baseWantMs >= cfg::COLOR_BASE_WAIT_MS) {
+            for (uint8_t i = 0; i < 4; ++i) ledBase[i] = cfg::COLOR_MAT_BASE[i];
+            ledBaseN = cfg::COLOR_BASE_READINGS;
+            baseReading = true;
+            out.println(sat ? F("# colour: SATURATED while measuring the background (a bright cube under the sensor): using the mat's stored background")
+                            : F("# colour: no background in time: using the mat's stored background"));
         }
     }
     const bool baseReady = ledBaseN >= cfg::COLOR_BASE_READINGS;
@@ -1810,7 +1887,7 @@ void printColourHeader() {
 
 // Every loop: the engine runs while the pick looks for the cube, or C live is on.
 void updateColour(uint32_t now) {
-    const bool want = colourOk && (colourLive || picker.wantsColour() || side.active());
+    const bool want = colourOk && (colourLive || picker.wantsColour() || side.active() || closeArm());
     if (want && !ledEngine) ledEngineStart(now);
     if (!want && ledEngine) ledEngineStop();
     if (!ledEngine) return;
@@ -1967,6 +2044,7 @@ bool startPick(uint32_t now, bool follow, bool atCube) {   // atCube: after a cu
         return false;
     }
     stopAll(now, F("pick starts"));
+    if (!atCube) closeEnd();
     const bool armOut = pickArmOut;   // after a side search: jaws open, arm just short of the cube, background known
     pickArmOut = false;
     const long target = armOut ? grabAt : 0;
@@ -2009,6 +2087,7 @@ bool startPick(uint32_t now, bool follow, bool atCube) {   // atCube: after a cu
 }
 
 void cancelPick(const __FlashStringHelper* why) {   // a pick, a place or the arm coming in
+    closeEnd();
     if (armHoming) {
         armHoming = false;
         armOff();
@@ -2180,6 +2259,7 @@ void updatePick(uint32_t now) {
         printPickLine(now, o);
         lastPickPhase = ph;
         endPick(now);
+        closeAfterPick(now);
         return;
     }
     if (ph != lastPickPhase || now - lastPickPrintMs >= cfg::PICK_REPORT_MS) {
@@ -2195,7 +2275,7 @@ sidesearch::Phase lastSidePhase = sidesearch::Phase::Idle;
 
 bool startSide(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasonic
     if (!colourOk) colourOk = colourInit();
-    if (!colourOk || !gyroFresh(now)) {
+    if (!colourOk || !gyroSoon(now)) {
         out.println(F("# side search skipped: it needs the colour sensor and the gyro"));
         return false;
     }
@@ -2217,6 +2297,7 @@ bool startSide(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasoni
     if (p.closerPulses > most) p.closerPulses = most;
     if (p.armPulses < least) p.armPulses = least;
     p.baseFrom = p.armPulses < cfg::PICK_LOOK_FROM_PULSES ? p.armPulses : cfg::PICK_LOOK_FROM_PULSES;
+    p.baseFirst = true;   // background before the wheels move: the colour sensor is still short of the cube (18 Dec)
     gripCount();
     p.openMs  = static_cast<uint16_t>(gripShutMs);
     p.phaseMaxMs = cfg::PICK_PHASE_MAX_MS;
@@ -2226,7 +2307,8 @@ bool startSide(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasoni
     p.armFastPwm    = cfg::ARM_FAST_PWM;
     p.armSlowPulses = cfg::ARM_SLOW_PULSES;
     p.gripPwm = cfg::HW_GRIP_PWM;
-    ledBaseReset();
+    if (!closeBaseKept) ledBaseReset();   // a close cube: measured before the turn, far from the cube
+    closeBaseKept = false;
     armPwmNow = 0;
     holding   = false;
     grabAt    = 0;
@@ -2248,14 +2330,17 @@ bool startSide(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasoni
 void updateSide(uint32_t now) {
     if (!side.active() || now - lastSideMs < cfg::PICK_PERIOD_MS) return;
     lastSideMs = now;
-    if (!imuOk || !calibrated || now - lastImuMs > cfg::SIDE_GYRO_GAP_MS) return cancelPick(F("the gyro does not answer"));
+    // The IMU drops out now and then for ~0.25 s and comes back by itself (17 Dec: 3 searches ended at the first failed
+    // read). Meanwhile the arm and the jaws go on and the wheels drive without steering; only a long loss ends the search.
+    const bool gyroOk = gyroFresh(now);
+    if (!gyroOk && now - lastImuMs > cfg::GYRO_LOST_MS) return cancelPick(F("the gyro does not answer"));
     const sidesearch::Out o = side.update(alignX(), armPos(), ledBaseN >= cfg::COLOR_BASE_READINGS, now);
     armDrive(o.arm);
     const int16_t g = o.grip * cfg::GRIP_CLOSE_SIGN;
     if (g != gripPwmNow) gripRun(g);
     if (o.wheels != 0) {
-        const float ref = lineDirGyro ? lineDir : headingDeg;
-        float c = cfg::SIDE_HEADING_KP * (ref - headingDeg);   // + = has to turn left
+        const float ref = lineDirGyro ? sideDir : headingDeg;
+        float c = gyroOk ? cfg::SIDE_HEADING_KP * (ref - headingDeg) : 0.0f;   // + = has to turn left
         if (c >  cfg::SIDE_HEADING_LIMIT) c =  cfg::SIDE_HEADING_LIMIT;
         if (c < -cfg::SIDE_HEADING_LIMIT) c = -cfg::SIDE_HEADING_LIMIT;
         const int16_t d = static_cast<int16_t>(c);
@@ -2283,7 +2368,17 @@ void updateSide(uint32_t now) {
     float target = heard;
     if (ph == sidesearch::Phase::Done) {
         target = side.centre();
-        const float deep = sidesearch::depth(cubeDist, cfg::SIDE_HALF_CUBE_CM, target - heard);   // from the ultrasonic
+        // From the ultrasonic. Turned at a close cube: driving along does not change how far away it is, but the cube was not
+        // where the scan put it. That error lies along the LINE, which is turned by closeTurnDeg from the new heading: found
+        // `off` cm ahead along the heading = off x tan(turn) farther along the arm (18 Dec: found 5.7 cm ahead, the jaws closed
+        // ~2 cm short and missed it; 0.4-2.8 cm behind gripped well).
+        const float off  = target - heard;
+        // Never shallower than straight out (distance heard + half a cube): a dive too deep does no harm, one too short misses
+        // (AlHaitham, 18 Dec: a nearly straight cube found 4.2 cm along the line was taken as tilted, 0.8 cm shallower, and missed).
+        const float straight = cubeDist + cfg::SIDE_HALF_CUBE_CM;
+        float deep = closeOn() ? straight + off * tanf(closeTurnDeg * (3.14159265f / 180.0f))
+                               : sidesearch::depth(cubeDist, cfg::SIDE_HALF_CUBE_CM, off);
+        if (deep < straight) deep = straight;
         grabAt = static_cast<long>((deep - cfg::SIDE_GRAB_SHORT_CM + cfg::SIDE_SENSOR_AHEAD_OF_JAWS_CM
                                     - cfg::SIDE_SENSOR_AHEAD_OF_US_CM) * cfg::ARM_PULSES_PER_CM);
         out.print(F("# side search: cube's middle is "));
@@ -2315,6 +2410,189 @@ void updateSide(uint32_t now) {
     beginStep(now, Step::Check, target);
     printStepLine(now, stepPos(), 0);
     if (!mover.active()) endStep(now, nullptr);
+}
+
+// ---------- Close cube: back up, turn right at it, side search, pick, back onto the line (src/core/close_cube.h) ----------
+// A cube heard nearer than cfg::CLOSE_CUBE_CM is level with the gripper: the side search's drive past it pushed it sideways.
+closecube::Geometry closeGeometry() {
+    closecube::Geometry g;
+    g.usX  = cfg::US_AHEAD_OF_AXLE_CM;
+    g.usY  = cfg::US_LEFT_OF_AXLE_CM;
+    g.armX = cfg::GRIP_AHEAD_OF_AXLE_CM;
+    // What sticks out farthest in the turn, with the arm out to the background place: a corner of the jaws (taken as
+    // open), or the colour sensor.
+    g.sweepR = closecube::sweepRadius(g.armX, g.usY, cfg::SIDE_SENSOR_AHEAD_OF_US_CM - cfg::SIDE_SENSOR_AHEAD_OF_TIPS_CM,
+                                      cfg::SIDE_SENSOR_AHEAD_OF_US_CM, cfg::JAWS_HALF_OPEN_CM,
+                                      cfg::CLOSE_BASE_PULSES / cfg::ARM_PULSES_PER_CM);
+    g.clearCm    = cfg::CLOSE_CLEAR_CM;
+    g.halfCube   = cfg::SIDE_HALF_CUBE_CM;
+    g.maxBackCm  = cfg::CLOSE_MAX_BACK_CM;
+    g.maxTurnDeg = cfg::CLOSE_MAX_TURN_DEG;
+    return g;
+}
+
+float cubeAheadOfAxle() { return cfg::US_AHEAD_OF_AXLE_CM + cubeX - alignX(); }
+
+void closeStart(uint32_t now, Step s, float target) {
+    beginStep(now, s, target);
+    printStepLine(now, stepPos(), 0);
+    if (!mover.active()) endStep(now, nullptr);
+}
+
+// From where it is now: turn right until the arm points at the cube.
+bool closeAim(uint32_t now) {
+    const closecube::Aim a = closecube::aim(closeGeometry(), cubeAheadOfAxle(), cubeDist);
+    if (!a.ok) {
+        out.print(F("# close cube: cannot point the arm at it ("));
+        out.print(a.turnDeg, 1);
+        out.println(F(" deg): side search from here, along the line"));
+        closeEnd();
+        return startSide(now);   // (measures its own background)
+    }
+    closeTurnDeg = a.turnDeg;
+    closeDist    = a.distCm;
+    closePhase   = Close::Aim;
+    closeBaseKept = ledBaseN >= cfg::COLOR_BASE_READINGS;
+    closeStart(now, Step::Aim, lineDir - a.turnDeg);
+    return true;
+}
+
+bool startClose(uint32_t now) {   // cubeX, cubeDist, lineDir: from the ultrasonic
+    if (!colourOk) colourOk = colourInit();
+    if (!colourOk || !lineDirGyro || !gyroSoon(now)) {
+        out.println(F("# close cube: needs the colour sensor and the gyro, so as any other cube"));
+        return false;
+    }
+    const float ahead = cubeAheadOfAxle();
+    const closecube::Plan p = closecube::plan(closeGeometry(), ahead, cubeDist);
+    out.print(F("# close cube: heard "));
+    out.print(cubeDist, 1);
+    out.print(F(" cm away, its middle "));
+    out.print(cfg::US_AHEAD_OF_AXLE_CM - ahead, 1);
+    out.print(F(" cm behind the ultrasonic. "));
+    if (!p.ok) {
+        out.print(F("Cannot: back "));
+        out.print(p.backCm, 1);
+        out.print(F(" cm, turn "));
+        out.print(p.turn.turnDeg, 1);
+        out.println(F(" deg. As any other cube"));
+        return false;
+    }
+    closeFollow = !autoTest.active();
+    out.print(p.backCm < 0.0f ? F("Forward ") : F("Back "));
+    out.print(p.backCm < 0.0f ? -p.backCm : p.backCm, 1);
+    out.print(F(" cm (arm out to measure the background), turn "));
+    out.print(p.turn.turnDeg, 1);
+    out.print(F(" deg right, side search along that heading ("));
+    out.print(p.turn.distCm, 1);
+    out.println(F(" cm away then), pick, back onto the line. s or space stops"));
+    ledBaseReset();
+    armPwmNow   = 0;
+    closeBaseMs = now;
+    if (p.backCm < cfg::ALIGN_TOLERANCE_CM && p.backCm > -cfg::ALIGN_TOLERANCE_CM) {
+        closePhase = Close::Base;
+        return true;
+    }
+    closePhase = Close::Retreat;
+    closeStart(now, Step::Retreat, alignX() - p.backCm);
+    return true;
+}
+
+// The background: arm out to the background place, the colour sensor away from the cube along the line.
+bool closeWantsBase() {
+    return armPos() >= cfg::PICK_LOOK_FROM_PULSES && cubeAheadOfAxle() - cfg::GRIP_AHEAD_OF_AXLE_CM >= cfg::CLOSE_BASE_CLEAR_CM;
+}
+
+// Every loop: while backing up and standing, the arm goes out to the background place; turn once it is measured.
+bool closeArmOn = false;   // updateClose() drives the arm
+void updateClose(uint32_t now) {
+    if (!closeArm()) {
+        if (closeArmOn) armOff();   // stopped (a key, STOP): the arm must not go on
+        closeArmOn = false;
+        return;
+    }
+    const long to = cfg::CLOSE_BASE_PULSES;
+    armDrive(armPos() < to ? pick::armSpeed(to - armPos(), cfg::ARM_SLOW_PULSES, cfg::PICK_REACH_PWM, cfg::ARM_FAST_PWM) : 0);
+    closeArmOn = true;
+    if (closePhase != Close::Base) return;
+    const bool based = ledBaseN >= cfg::COLOR_BASE_READINGS;
+    if (!based && now - closeBaseMs < cfg::CLOSE_BASE_MAX_MS) return;
+    if (armPos() < to - 10 && now - closeBaseMs < cfg::CLOSE_BASE_MAX_MS) return;
+    armOff();
+    closeArmOn = false;
+    if (!based) out.println(F("# close cube: no background measured, the side search measures it"));
+    closeAim(now);
+}
+
+// After the pick (or when there is nothing to pick): drive back to where it turned, then turn back to the line.
+void closeBack(uint32_t now) {
+    if (armPos() > cfg::AUTOTEST_ARM_IN_PULSES) {
+        out.println(F("# close cube: the arm is still out, so the robot stays where it is (e brings the arm in)"));
+        closeEnd();
+        return;
+    }
+    out.println(F("# close cube: back to where it turned, then to the line's heading"));
+    closePhase = Close::Undo;
+    closeStart(now, Step::Undo, closeAimX);
+}
+
+void closeAfterPick(uint32_t now) {
+    if (closePhase == Close::Picking) closeBack(now);
+}
+
+void closeStepEnded(uint32_t now, Step s, bool done, float toGo) {
+    const float off = toGo < 0.0f ? -toGo : toGo;
+    switch (s) {
+        case Step::Retreat:
+            if (!done && off > 1.0f) {
+                armOff();
+                out.print(F("# close cube: could not back up, "));
+                out.print(off, 1);
+                out.println(F(" cm to go. Stopped"));
+                closeEnd();
+                return;
+            }
+            closePhase  = Close::Base;   // updateClose() turns once the background is measured
+            closeBaseMs = now;
+            return;
+        case Step::Aim:
+            if (!done && off > 3.0f) {
+                out.print(F("# close cube: the turn failed, "));
+                out.print(off, 1);
+                out.println(F(" deg to go. Turning back"));
+                closePhase = Close::Unaim;
+                closeStart(now, Step::Unaim, lineDir);
+                return;
+            }
+            out.print(F("# close cube: turned "));
+            out.print(lineDir - headingDeg, 1);
+            out.print(F(" deg right, cube ~"));
+            out.print(closeDist, 1);
+            out.println(F(" cm away along the arm"));
+            closeAimX  = alignX();
+            cubeX      = alignX() - cfg::GRIP_BEHIND_US_CM;   // the jaws are level with it now
+            cubeDist   = closeDist;
+            sideDir    = lineDir - closeTurnDeg;
+            closePhase = Close::Picking;
+            if (!startSide(now)) closeBack(now);
+            return;
+        case Step::Undo:
+            closePhase = Close::Unaim;
+            closeStart(now, Step::Unaim, lineDir);
+            return;
+        case Step::Unaim:
+            out.print(F("# close cube: back on the line's heading, "));
+            out.print(headingDeg - lineDir, 1);
+            out.println(done ? F(" deg off") : F(" deg off (turn FAILED)"));
+            closeEnd();
+            if (closeFollow) {
+                closeFollow = false;
+                startFollow(now);
+            }
+            return;
+        default:
+            return;
+    }
 }
 
 // ---------- Place (H): arm out to the Habitat distance, let the cube go, arm in (src/core/place.h) ----------
@@ -2628,7 +2906,8 @@ void updateAuto(uint32_t now) {
                 if (autoTest.tooFar(d)) autoFail(now, F("no cube up to the end of the line"));
                 return;
             }
-            if (step == Step::None && !picker.active() && !side.active()) return autoFail(now, F("line following ended before a cube"));
+            if (step == Step::None && !picker.active() && !side.active() && closePhase != Close::Base)
+                return autoFail(now, F("line following ended before a cube"));
             autoTest.cubeFound();
             break;
         case S::Pick:
@@ -2636,7 +2915,7 @@ void updateAuto(uint32_t now) {
                 resSeenSent = true;
                 sendEvent(F("RES_SEEN"), resourceCode(picker.seen()));
             }
-            if (step != Step::None || picker.active() || side.active()) return;
+            if (step != Step::None || picker.active() || side.active() || closePhase == Close::Base) return;
             resSeenSent = false;
             if (sideBroke) {
                 sideBroke = false;
@@ -3401,6 +3680,7 @@ void loop() {
     updateFollow(now);
     updateStep(now);
     updateSide(now);
+    updateClose(now);
     updatePick(now);
     updatePlace(now);
     updateAuto(now);
@@ -3472,12 +3752,7 @@ void loop() {
             lastImuTryMs = now;
             imuOk = imuLive = calibrated = false;
             biasLeft = 0;
-            if (lineTurn.active() && lineTurn.usesGyro()) {
-                lineTurn.cancel();
-                stopSpeedCtl();
-                pwm[0] = pwm[1] = 0;
-                applyPwm();
-            }
+            // A 180-deg turn goes on by the encoders (line_turn.h), it is not cancelled any more (18 Dec).
             out.println(F("# IMU read failed (cable?) - c to recalibrate when stopped"));
             return;
         }

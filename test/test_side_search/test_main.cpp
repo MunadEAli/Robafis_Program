@@ -18,6 +18,8 @@ struct Sim {
     float maxX = -99, minX = 99;
     float far = 3.5f;                  // a cube heard at 10.5 cm
     float noise = 0;                   // each reading up to this share off
+    bool  baseFirst = false;
+    float movedBeforeBase = 0;         // how far the robot moved before the background was measured
     float strengthAt(float at) const {
         const float d = fabsf(at - cube);
         return d < reach ? 800.0f * (1.0f - 0.6f * d / reach) : 0.0f;
@@ -25,12 +27,15 @@ struct Sim {
     Phase run(SideSearch& s, float phaseMs = 0) {
         Params p;
         p.farX = far; p.nearX = -8; p.slowCm = 3; p.armPulses = 300; p.closerPulses = 440; p.openMs = 2000;
+        p.baseFirst = baseFirst;
         s.start(p, now);
         p.baseFrom = 116; p.armFastPwm = 160;
         uint32_t next = static_cast<uint32_t>(phaseMs), baseAt = 0;
         float sum = 0, prev = 0; int k = 0; bool hic = hiccup;
         while (s.active() && now < 30000) {
-            const Out o = s.update(x, static_cast<long>(arm), baseAt && now - baseAt > 400, now);
+            const bool based = baseAt && now - baseAt > 400;
+            const Out o = s.update(x, static_cast<long>(arm), based, now);
+            if (!based && fabsf(x - (-5)) > movedBeforeBase) movedBeforeBase = fabsf(x - (-5));
             if (s.wantsBase() && !baseAt) baseAt = now;
             TEST_ASSERT_TRUE(o.grip <= 0);
             TEST_ASSERT_TRUE(o.arm >= 0);
@@ -55,6 +60,17 @@ struct Sim {
         return s.phase();
     }
 };
+
+// The wheels wait for the background, and the cube is still found everywhere.
+void test_background_before_driving() {
+    for (float cube = -6.8f; cube <= 5.96f; cube += 1.7f) {
+        Sim m; m.cube = cube; m.baseFirst = true;
+        SideSearch s;
+        TEST_ASSERT_TRUE(m.run(s) == Phase::Done);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.movedBeforeBase);
+        TEST_ASSERT_FLOAT_WITHIN(1.0f, cube, s.centre());
+    }
+}
 
 void test_finds_the_middle_wherever_the_cube_is() {
     float worst = 0, past = 0;
@@ -146,6 +162,7 @@ void test_how_far_out_the_cube_is() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_finds_the_middle_wherever_the_cube_is);
+    RUN_TEST(test_background_before_driving);
     RUN_TEST(test_noisy_readings);
     RUN_TEST(test_no_cube_and_hiccup);
     RUN_TEST(test_second_look_closer);

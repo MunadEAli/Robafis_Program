@@ -142,6 +142,16 @@ void test_mix_without_background() {
     TEST_ASSERT_TRUE(mix(0, 0, 0, 0, 0, 0, 0, 0).colour == Colour::None);
 }
 
+// The backgrounds of 18 Dec (logs/device-monitor-261218-020509.log): 4 on the plain mat, 2 bright (a deposit's edge line, most
+// likely), 2 over a blue cube. Only the mat ones may be kept.
+void test_background_must_be_the_mat() {
+    const float mat[4] = {4643, 7970, 5244, 846};
+    const float good[4][4] = {{4686, 7995, 5275, 850}, {4973, 8416, 5094, 892}, {4676, 8002, 5288, 843}, {4237, 7468, 5318, 801}};
+    const float bad[4][4]  = {{15723, 23989, 5023, 2276}, {32167, 46212, 6951, 4388}, {3784, 7187, 6235, 769}, {3841, 10574, 13636, 1064}};
+    for (int i = 0; i < 4; ++i) TEST_ASSERT_TRUE(looksLikeMat(good[i], mat, 0.15f, 0.6f, 1.6f));
+    for (int i = 0; i < 4; ++i) TEST_ASSERT_FALSE(looksLikeMat(bad[i], mat, 0.15f, 0.6f, 1.6f));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_cubes_close_up);
@@ -157,5 +167,6 @@ int main() {
     RUN_TEST(test_mix_without_background);
     RUN_TEST(test_led_method_blue_cube);
     RUN_TEST(test_led_method_nothing_in_front);
+    RUN_TEST(test_background_must_be_the_mat);
     return UNITY_END();
 }

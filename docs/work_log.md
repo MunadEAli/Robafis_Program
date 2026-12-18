@@ -9,17 +9,18 @@ What we changed, what we tried, and what came out of it. Newest day first.
 - Raw monitor logs (`logs/`) are not in git. Copy the useful numbers to `tests/results/`.
 - Code that was removed but may come back is kept as a patch in `docs/experiments/`.
 
-## Current state (17 Dec 2026)
+## Current state (18 Dec 2026)
 
 | Part of the auto-test | Status | Note |
 | --- | --- | --- |
 | Start move: drive to the line and join it | works | key `D`: 8 out of 8 joined, no longer turns too far. Backing up after it: 4 runs, too little and jerky, changed, not tested again. Key `T` (turn on the spot): 2 out of 2. Start position is provisional |
 | Line following | works | |
 | Find the cube (ultrasonic) | partly | straight and tilted cubes at 10-20 cm are found; closer than ~9 cm, or turned near 45 deg, often no echo. Cause for the close ones not known |
-| Pick: side search with the colour sensor, then grip | works | 17 Dec, last version: fast and accurate enough (AlHaitham), no logs kept. Reach: cubes up to ~15 cm from the ultrasonic. The jaws have no sensor: "picked" does not prove there is a cube |
+| Pick: side search with the colour sensor, then grip | works | 18 Dec: 13 complete runs, one grab closed short (dive made deeper, not tested). Background checked against the plain mat (worked 6/6). Reach: cubes up to ~15 cm from the ultrasonic. The jaws have no sensor: "picked" does not prove there is a cube |
+| Pick: close cube (heard nearer than 8 cm): back up, turn at it, side search | partly | 17-18 Dec: runs in the logs; one stood 2.5 s waiting for a background (fixed 18 Dec) |
 | 180-degree turn (`G`) | works | right: 4 out of 4 on the stripe, 2.0 s. Since 17 Dec it no longer steps back when it rolled past the stripe: line following steers back |
 | Place in Habitat | works | 750 pulses. Since 17 Dec the jaws open while the arm comes in, and close after 3 cm |
-| Full sequence (START on the HMI page, or key `A`) | works | 17 Dec: 21.3-34.3 s for the complete runs in the logs; several of those had cubes out of reach |
+| Full sequence (START on the HMI page, or key `A`) | works | 18 Dec: 18.1-24.4 s for 13 complete runs; short gyro dropouts no longer end a run (not tested) |
 | HMI over Bluetooth (`tools/hmi/index.html`) | works | every run of 17 Dec was started from it. STOP confirmed in 33-64 ms |
 | Boundary stop, deposit timer | not written | |
 
@@ -52,7 +53,133 @@ turning-radius check does not describe the real robot. Only the ground contacts 
 ball turns at ~12 cm from the axle's middle, within the 12.5 cm limit. The overhang (front ~19 cm, gripper
 ~10 cm on the left) can still touch cubes or the other robot.
 
+## 18 December 2026
+
+### Afternoon: 6 auto-tests, one missed grab - the final dive 1 cm deeper, not tested on the robot
+- **Logs:** `tests/results/2026-12-18_side_search_usb_afternoon.log` and `tests/results/2026-12-18_hmi_afternoon_131151.csv` (yellow cubes,
+  6 runs, 19.5-24.4 s, all reported "picked"). AlHaitham: one pick found the cube in the right place but the jaws closed short of it.
+  The search crossed the deposit's edge line in most runs and was never tricked by it.
+- **Background:** in all 6 runs the background was NOT the mat (C 1367-1969 vs the mat's 846: the yellow cube under the sensor) and the
+  mat's stored one was used: the morning's change at work.
+- **The final dive** (jaws closed at, by distance heard / cube found before the heard place): 8.7/0.7 cm: 565, 9.8/3.1: 634, 10.1/4.2: 630,
+  10.2/1.2: 682, 10.4/2.7: 704, 10.9/0.7: 782 pulses. The 10.1 cm one is most likely the miss: the only one where look 1 saw nothing (a
+  nearly straight cube), strongest 127 (others 300-5871), and the shallowest dive for its distance: `sidesearch::depth()` takes the
+  4.2 cm along the line as a tilt and comes in 0.8 cm.
+- **Changed (AlHaitham):** `cfg::SIDE_GRAB_SHORT_CM` 1.7 -> 0.7 cm: every final dive 1 cm (95 pulses) deeper.
+- **Changed too (AlHaitham: a deeper dive does no harm, a shallow one misses):** the dive is never shallower than straight out (distance
+  heard + half a cube). The tilt correction (`sidesearch::depth()`, and the close cube's turn correction when found behind) can only add
+  depth now. Run 3 would have closed at ~800 pulses instead of 630.
+- **Open:** telling a held cube from empty jaws. The jaws have no sensor and the colour sensor is not read after the jaws close.
+
+### HMI runs of the morning: 7 of 8 "picked" - background and gyro dropout changes, not tested on the robot
+- **Log:** `tests/results/2026-12-18_hmi_morning_110112.csv` (yellow cubes, 8 runs, 18.1-23.8 s for the ones that ended). The jaws have no
+  sensor, so "picked" is printed for a failed grab too. What AlHaitham saw:
+  - **A square cube ~3 cm from a deposit's edge, the side search starting over the edge line (not picked):** the search stops at the first
+    strength peak, the edge line's, and the jaws closed there. No USB log, so not confirmed from the readings. Ignoring narrow peaks was
+    proposed and **rejected** (AlHaitham): a cube seen only by its corner also gives a narrow peak.
+  - **Run 4, cube 6-7 cm into the deposit (picked, by luck):** the ultrasonic said 16.9 cm (every echo 14.9 cm or more), ~7 cm too far. The
+    arm went out for a cube at 17 cm (~940 pulses), pushed the real one deeper, and the search found it there (947 pulses). Cause unknown.
+  - **Runs 3 (7.0 cm, a close cube) and 8 (9.1 cm): long blinking at the start of the pick.** The colour sensor was right over the yellow
+    cube: it saturates (the night's USB log: G 64909 of 65535), and a saturated reading is never taken as the background. The close cube's
+    wait gives up after 2.5 s (run 3 then went on: pick 6.7 s instead of 3-4.5 s); the side search's wheels wait for the background
+    (`baseFirst`), so run 8 stood until the 8 s step limit: "a step took too long", **not the gyro**.
+  - **Run 5: a gyro dropout of 0.25 s** during the pick, survived. In every HMI log the dropouts mid-run come just after Pick or Place starts,
+    when the arm moves (cause unknown: the colour sensor's cable moves with the arm and shares the I2C wires with the gyro, or motor noise).
+- **Changed (AlHaitham's choice):**
+  - background: a SATURATED reading, or no background `cfg::COLOR_BASE_WAIT_MS` (1 s) after it was wanted = something bright under the
+    sensor: the mat's stored background is used at once;
+  - gyro dropouts (no hardware test, AlHaitham: make the code less fragile instead): every step waits up to `cfg::GYRO_LOST_MS` (1.5 s,
+    renamed from `SIDE_GYRO_LOST_MS`) for the gyro to come back instead of failing at once: the line join and the line search stand
+    still, the turns on the spot (straighten, close cube) stand still, the 180-deg turn goes on by the encoders (it used to be cancelled =
+    "the 180-deg turn failed"), a pick that starts during a dropout keeps the side search, and the ultrasonic scan keeps the gyro
+    heading (it used to switch to the encoders' heading, which counts from another zero, so the line's direction could come out wrong).
+  - PC test: the 180-deg turn ends on the stripe after a dropout. 196/196 tests pass, `hw_robot` builds (RAM 49.8 %).
+
+### Side search: the background must be the plain mat - fixed, not tested on the robot
+- **USB log (`tests/results/2026-12-18_side_search_colour_usb.log`, 9 runs, yellow and blue cubes):** the background the colour readings are
+  compared with was the plain mat in 4 runs (4237-4973, 7468-8416, 5094-5318, 801-892; colour within 8 %). In the other 4 it was not:
+  - 2 runs 3-5x brighter and yellowish: most likely a deposit's edge line (1 cm wide) under the sensor (AlHaitham's idea);
+  - 2 runs over the blue cube itself: the robot had stopped with the cube under the colour sensor. Against that "blue" background the
+    plain mat reads as YELLOW, so the search followed the mat and the arm went out where there was no cube: one failed, one worked by
+    luck (AlHaitham: the jaws pushed the cube to where the robot thought it was). The "yellow" in the HMI log of those runs is the mat.
+- **So yellow is not the problem by itself:** a bad background is. (The yellow runs of 17 Dec had no USB log to check.)
+- **Changed:** a background taken while searching must look like the plain mat (colour within 15 %, C within 0.6-1.6x,
+  `cfg::COLOR_MAT_*`); else the mat's stored background is used. PC test: the 4 mat backgrounds of this log pass, the 4 others do not.
+- **Also seen:** in both blue failures the cube was ~7 cm behind where the program put it (scan + `SCAN_CUBE_LATER_CM` 3.5); in the
+  others -3.4 to +5.1 cm. The scan's error is large either way; the side search must look on both sides.
+
 ## 17 December 2026
+
+### Close cube found far from the aim: the arm stopped short - fixed, not tested on the robot
+- **Last run of `tests/results/2026-12-17_hmi_close_cube_2_233715.csv` (23:36):** cube heard at 6.2 cm, found 5.7 cm ahead of where the
+  robot aimed (second look), blue, jaws closed at 695 pulses: missed (AlHaitham). The 4 close cubes that worked were found 0.4 cm ahead
+  to 2.8 cm behind, and all 5 closed at 692-701 pulses: the arm did not depend on where the cube was found.
+- **Why:** the scan's error is along the line, and the robot is turned ~20 deg from it. Found `off` cm ahead along the new heading means
+  off x tan(20 deg) farther along the arm: 2.1 cm here, so the jaws closed ~2 cm short.
+- **Changed:** the grip distance adds off x tan(turn): this run would have closed at ~902 pulses; the 4 good ones at 610-720.
+
+### Background before the wheels move in the side search - kept
+- **Runs (`tests/results/2026-12-17_hmi_close_cube_2_233715.csv`, from 23:21):** close cubes (4.3-6.2 cm) 5 of 5 blue, found 2.6 cm
+  behind to 5.7 cm ahead of the corrected place; 4 picked, the last one missed (see the entry above). A normal cube at 9.2 cm: blue,
+  2.0 cm behind. The red (9.5 cm) and yellow (14.9 cm) results were real red and yellow cubes (AlHaitham), read correctly.
+- **Changed (my first reading of that log took them for a blue cube misread):** in GO the wheels wait until the background is measured
+  (`baseFirst`), so the colour sensor is still short of the cube when it is measured. Costs ~nothing: GO waits 2 s for the jaws anyway.
+- **Result (AlHaitham):** the runs after it worked well. Kept.
+- **PC test:** the robot does not move before the background is measured, and the cube is still found within 1 cm.
+
+### "The side search stopped early": the gyro drops out for 0.25 s - fixed, not tested on the robot
+- **All 3 cases (21:36, 22:15, 23:08; `tests/results/2026-12-17_hmi_gyro_dropout_230845.csv` and the evening logs):** "Gyro NOT_READY",
+  "the gyro does not answer" and the failure in the same instant, the gyro READY again 0.25 s later. 1.5, 1.5 and 3.5 s into the pick,
+  while the arm moved; another dropout came 0.5 s after "arm in" from the page, with the robot standing.
+- **Why it ended the search:** the search stopped at the first failed IMU read, though the IMU is set up again by itself 0.25 s later.
+- **Changed:** the search goes on through a dropout (arm and jaws as before, wheels without steering for that moment) and gives up only
+  after 1.5 s without the gyro (`cfg::GYRO_LOST_MS`). The close cube's turns wait for the gyro instead of turning blind.
+- **Still open:** why the IMU drops out. Every dropout seen came while the arm (and jaws) moved: a supply dip or the cable moving.
+  The arm runs at PWM 160 since 17 Dec. A dropout during the 180-deg turn still ends the auto-test.
+
+### Close cubes: back up, turn at the cube, then the side search - not tested on the robot
+- **Seen (AlHaitham):** a cube heard nearer than ~8 cm is level with the gripper. The side search drives 2+ cm past the cube with the
+  gripper out at the side, and that pushes it sideways. The strategy works otherwise.
+- **Idea (AlHaitham), programmed (`src/core/close_cube.h`, `cfg::CLOSE_*`):** cube heard nearer than 8 cm:
+  1. back up along the line just enough that nothing on the gripper can come within 1 cm of the cube while turning, at any tilt
+     of the cube (0-8.5 cm, depends on how far the robot rolled past it);
+  2. turn right on the spot until the arm points at the cube's middle (14-30 deg; the front swings away from the cube);
+  3. the same side search along that heading: the cube is then 8.7 cm or more away along the arm, like a normal cube;
+  4. pick, drive back to where it turned, turn back to the line's heading. Then the auto-test goes on as before (turn, Habitat).
+- **Geometry:** a right turn by t puts the cube's middle (x, y) (from the axle's middle, x forward, y left) at
+  x cos t - y sin t along the robot; the arm points at it when that equals the arm's 8.25 cm.
+- **Not measured, derived:** the ultrasonic's face 9 cm left of the axle's middle (wheel to wheel 14 cm + ultrasonic ~2 cm past the left
+  wheel; fits the jaw tips at 13.5). To check with a ruler.
+- **PC test:** 117 cube stops (heard 2-8 cm, robot 0-8 cm past the cube, cube tilted 0-75 deg): the gripper never nearer than
+  1.07 cm to the cube in the turn, and the arm always ends up pointing at its middle.
+- **Without gyro or colour sensor,** or if the turn would be too big (over 45 deg) or the back-up too long (over 10 cm): as any other cube.
+- **Cost:** about 3-4 s more than a normal pick (back up, two turns, drive back).
+- **First runs, 17 Dec evening (`tests/results/2026-12-17_hmi_close_cube_225432.csv`, 11 runs):** 7 cubes heard at 3.9-5.9 cm, 6 runs
+  found no cube. Of the 7: 4 blue picks, but each needed the second look ("cube 3.2-3.9 cm ahead", peak 11-12 cm after the second look
+  began: the first look, back to 8 cm behind, saw nothing); 2 read the blue cube as YELLOW and gripped at the wrong place (2.5 and
+  7.0 cm "behind", the last closed at 291 pulses); 1 saw nothing in either look, reached to the OUT limit and ended "Done" with empty jaws.
+- **What the logs show:**
+  1. **Every blue cube this evening was 2.6-5.4 cm (mean 3.6) farther along than the ultrasonic said,** also with the old program
+     (`tests/results/2026-12-17_hmi_evening_221537.csv`, 4 of 4); in the afternoon they were 1-4 cm before it. With a close cube the robot
+     turned at the wrong place: the cube was then ahead along the new heading AND ~1.5 cm farther along the arm, so the first look, arm
+     short of the cube, missed it.
+  2. **The background was measured in front of the cube.** Turned at the cube, the arm points straight at it, and the colour sensor's
+     background (taken while the arm goes out) was the cube itself: a blue cube minus blue = yellow.
+  3. **The ultrasonic changed this evening:** in the afternoon 0-8 echoes per run; since ~21:16 an echo at 9-10 cm on nearly every reading
+     (63-68 of 68), with nothing there. It hears its first echo only, so a cube farther than ~9 cm is hidden behind it: the 6 runs with
+     no cube found (only 2-3 echoes at ~10.5 cm near x = 72) are most likely this. Close cubes (in front of it) are heard well.
+- **Changed, not tested on the robot:**
+  - The cube's middle is taken 3.5 cm farther along than the scan says (`cfg::SCAN_CUBE_LATER_CM`), for all cubes.
+  - Close cube: the background is measured before the turn, the arm 130 pulses out and the sensor at least 4.5 cm from the cube; the
+    turn's safety check includes that arm.
+  - The robot moves to the same safe place every time (back, or forward if the cube is far ahead): the turn then only depends on how far
+    the cube was heard (25 deg at 5 cm, 32 at 3 cm) and the cube is ~10 cm away along the arm.
+  - Turned at the cube, how far the arm goes no longer shrinks when the colour peak is off to one side (it did for tilted cubes heard
+    square: wrong here, driving along does not change the distance).
+  - Ultrasonic 7 cm left of the axle's middle (AlHaitham, 18 Dec), not 9.
+- **PC test:** 169 cube stops (heard 2-8 cm, middle 4 cm ahead to 8 cm behind the ultrasonic, any tilt): gripper never nearer than 1.09 cm.
+- **To do on the robot:** find out what the ultrasonic hears at 9-10 cm (tilted down to the mat? a part of the robot in its beam?) and
+  how far it is ahead of the jaws now (8 cm until today).
 
 ### Wobbling after the 180-deg turn: no turning back on the spot - not tested on the robot
 - **Seen (AlHaitham):** after the turn the robot tries to correct its orientation several times.

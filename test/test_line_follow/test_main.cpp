@@ -603,8 +603,15 @@ void test_gyro_turn_requires_valid_angle_and_stripe() {
     t.update(1200, -330, 330, BW, 230, true);
     TEST_ASSERT_EQUAL_INT16(cfg::TURN_SLOW_PWM, t.update(1205, -331, 331, BW, 231, true).right);
     auto stale = t, missed = t;
-    TEST_ASSERT_EQUAL_INT16(0, stale.update(1210, -332, 332, WW, 242, false).right);
-    TEST_ASSERT_TRUE(stale.state() == LineTurn::State::Fault);
+    // The gyro drops out: the turn goes on by the encoders and still ends on the stripe.
+    const int32_t n = cfg::LINE_TURN_MIN + 5;
+    TEST_ASSERT_NOT_EQUAL(0, stale.update(1210, -332, 332, WW, 242, false).right);
+    TEST_ASSERT_FALSE(stale.usesGyro());
+    TEST_ASSERT_TRUE(stale.state() == LineTurn::State::Spin);
+    stale.update(1300, -n, n, BW, 0, false);
+    stale.update(1305, -n - 1, n + 1, BW, 0, false);
+    stale.update(1600, -n - 2, n + 2, BW, 0, false);
+    TEST_ASSERT_TRUE(stale.state() == LineTurn::State::Aligned);
     missed.update(1500, -410, 410, WW, 296, true);
     TEST_ASSERT_TRUE(missed.state() == LineTurn::State::Missed);
     t.update(1400, -380, 380, BW, 268, true);

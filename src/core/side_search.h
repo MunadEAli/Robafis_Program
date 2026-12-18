@@ -5,7 +5,10 @@
 // Why: the ultrasonic hears a cube from where the robot stands square to its face. A tilted cube is really
 // (distance + 1.5 cm) x sin(tilt) to one side: 4.6 cm at 20 deg, 12 cm away (17 Dec). The jaws forgive ~1.5 cm.
 //   GO    (AlHaitham's idea, 17 Dec) drive a little past the place the ultrasonic gave. Meanwhile the jaws open, the arm goes
-//         out until the jaw tips are just short of the cube, and the colour sensor measures the background on its way out
+//         out until the jaw tips are just short of the cube, and the colour sensor measures the background on its way out.
+//         With baseFirst the wheels wait for the background: measured while driving, the sensor could be over the cube by
+//         then, and a blue cube was read as red or yellow and placed 5-8 cm wrong (17 Dec). It costs nothing: GO waits for
+//         the jaws to open anyway (2 s)
 //   BASE  only if the background is not measured yet: stand and wait for it
 //   BACK  slowly backward. Each colour reading has a strength (the light the cube sends back): it rises, peaks
 //         and falls. The moment it no longer rises (flat, or falling), stop: the robot is in front of the cube
@@ -35,6 +38,7 @@ struct Params {
     long     armPulses = 30;      // arm out to here (from its inner end)
     long     closerPulses = 0;    // second look, farther out than armPulses; else no second look
     long     baseFrom  = 0;       // GO: background from here on (closer in, the sensor may see the robot itself)
+    bool     baseFirst = false;   // GO: the wheels wait until the background is measured, so the sensor is not over the cube then
     uint16_t openMs    = 0;       // jaws opening time
     int16_t  goPwm     = 100;
     int16_t  backPwm   = 40;
@@ -103,7 +107,7 @@ public:
             } else if (t >= p_.phaseMaxMs) {
                 phase_ = Phase::Failed;
             } else {
-                o.wheels = arrived_ ? 0 : x >= p_.farX - p_.slowCm ? p_.backPwm : p_.goPwm;
+                o.wheels = arrived_ || (p_.baseFirst && !baseReady) ? 0 : x >= p_.farX - p_.slowCm ? p_.backPwm : p_.goPwm;
                 o.arm    = out ? 0 : armTo(p_.armPulses);
                 o.grip   = open ? 0 : -p_.gripPwm;
             }

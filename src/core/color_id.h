@@ -205,4 +205,17 @@ inline Result classify(const Params& p, uint16_t R, uint16_t G, uint16_t B, uint
     return out;
 }
 
+// Is this background the plain mat? A background taken with the sensor over a cube, or over a deposit's edge line, makes the
+// mat itself look like a cube colour afterwards (18 Dec: over a blue cube, the plain mat came out "yellow" and the arm went
+// there). The colour (R/C, G/C, B/C) must be within ratioTol of the mat's, and C within cLow..cHigh times the mat's.
+inline bool looksLikeMat(const float bg[4], const float mat[4], float ratioTol, float cLow, float cHigh) {
+    if (bg[3] <= 0.0f || mat[3] <= 0.0f) return false;
+    if (bg[3] < cLow * mat[3] || bg[3] > cHigh * mat[3]) return false;
+    for (uint8_t i = 0; i < 3; ++i) {
+        const float want = mat[i] / mat[3], got = bg[i] / bg[3];
+        if (got < want * (1.0f - ratioTol) || got > want * (1.0f + ratioTol)) return false;
+    }
+    return true;
+}
+
 }  // namespace colorid
