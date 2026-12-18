@@ -1,0 +1,3606 @@
+
+# ColonyAFIS hw_robot 0.2.0: motors, encoders, ultrasonic, line follower, IMU
+# slots: left wheel 1, right wheel 2, arm motor slot 3, gripper on DC output 4B; ultrasonic port 6 pin 63
+# line follower port 5 (pins 16,17), IMU port 8, colour sensor port 7
+# config: wheel signs left -1 right -1, S1 = right eye, line following drives ball first, left eye on the line, eyes wider than the line (zig-zag on its edge)
+# line following: settled soft 5 after 700 ms; calibrated gyro adds yaw damping and angle feedback on G
+# wheel speed control ON (k switches it)
+# cube scan while line following ON (o switches it)
+# gripper line-up after a cube ON (j switches it), jaws 8.0 cm behind the ultrasonic
+# straighten after the line-up ON (y switches it)
+# pick after the line-up ON (P switches it), 3.8 cm (361 pulses) more after the colour sensor sees the cube (X)
+# arm: taken as fully IN now (= 0). If it is not: e brings it in (short pushes, stop once it is in; 0 moves along), or 9 once it is in
+# gripper: jaws taken as CLOSED now (clear of ultrasonic; pick opens them before reaching)
+# left/right = standing behind the robot (wheel end), looking towards the ball
+# Battery pack must be ON for the motors. Start with the wheels off the table.
+# A the whole AUTO-TEST: start move T, find the cube, pick, turn, place in Habitat. s or space stops it
+# 1/q slot 1 (left wheel?) +/-, 2/w slot 2 (right wheel?) +/-, 3/e slot 3 arm OUT / IN (short pushes), 9 = the arm is fully IN now
+# 4 gripper CLOSE, 5 OPEN (short pushes), 7 CLOSE fully, 8 OPEN fully, on DC output 4B, J = the jaws are fully CLOSED now, 6 = try the next DC output (4A 4B 3A 2A 1A) with one + push
+# f forward, b backward, l spin left, r spin right (uses the wheel signs in config.h)
+# s or space STOP, a faster, d slower, z wheel encoders to 0, p status, v, h
+# u ultrasonic live, n line follower live, i IMU live, c IMU calibrate (keep still 2 s)
+# g line following (search, then follow the edge), G timed follow + 180-deg turn onto stripe
+# t run time 3/5/10/20 s, x steering 1 smooth/2 medium/3 strong
+# m speed 140 -> 120 -> 100 -> 80 -> 140 (line following and f b l r; a / d step by 20)
+# k wheel speed control on/off (encoders make both wheels turn at the asked speed)
+# o cube scan on/off while line following (ultrasonic: stops at a cube)
+# j gripper line-up after a cube on/off (drives until the jaws are level with the cube)
+# y straighten after the line-up on/off (turns back to the line's direction, then checks)
+# P pick after the line-up on/off (arm out until the colour sensor sees the cube, a little more,
+#   jaws close, arm in, follow on), 0 pick NOW from here, X extra after seeing it 4.5/5.5/6.5/7.5 cm, C colour live
+# H place the held cube NOW, from here: arm out 750 pulses (Habitat), jaws open, arm in, jaws close
+# D start move: facing the line, ~15 cm before it: drive to it, right onto it, back up, then follow
+# T start move, other way: drive until the axle is on the line, turn right on the spot, then follow
+# F gripper faces the pick-up areas (G turns left) / our colony (G turns right); pick-up at start-up
+# E,t,pwm1,pwm2,pwm3,enc1,enc2,enc3,speed1,speed2,speed3   T,ran_ms,pulses1,pulses2,pulses3
+# IMU: WHO_AM_I 0x68 (MPU-6050, as expected)
+# colour sensor: manufacturer id 0xE0 (ROHM BH1745, as expected), gain x16, LEDs on minus off
+# IMU: calibrating by itself, keep the robot STILL for 2 s (c recalibrates any time)
+$STATE,READY,1*2D
+$EVT,GYRO,CALIBRATING*06
+# HMI connected: Bluetooth carries only its frames, the log goes to USB
+$STATE,READY,1*2D
+$EVT,GYRO,CALIBRATING*06
+# IMU: gyro READY, z bias 0.182 deg/s (zSign +1), heading set to 0
+$EVT,GYRO,READY*0F
+# HMI says: START,1929
+$ACK,1929*66
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=5386 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,5422,DRIVE,0.0,0.0,W,W,110,110
+J,5522,DRIVE,1.7,-0.1,W,W,110,109
+J,5622,DRIVE,3.9,-0.5,W,W,111,108
+J,5724,DRIVE,6.1,-0.2,W,W,110,109
+J,5825,DRIVE,8.2,-0.3,W,W,110,109
+J,5926,DRIVE,10.3,-0.4,W,W,111,108
+J,6027,DRIVE,12.4,-0.3,W,W,110,109
+J,6127,DRIVE,14.4,-0.4,W,W,111,108
+J,6212,AXLE,16.2,-0.4,B,B,111,108
+J,6312,AXLE,18.2,-0.3,W,W,110,109
+J,6413,AXLE,20.3,-0.2,W,W,110,109
+J,6513,AXLE,22.3,-0.3,W,W,110,109
+J,6614,AXLE,24.2,-0.4,W,W,111,108
+J,6714,AXLE,26.3,-0.2,W,W,110,109
+J,6814,AXLE,28.2,-0.4,W,W,0,0
+J,6915,AXLE,28.3,0.3,W,W,0,0
+J,7015,AXLE,28.3,0.3,W,W,0,0
+J,7051,SPIN,28.3,0.3,W,W,62,-62
+J,7151,SPIN,28.3,5.2,W,W,62,-62
+J,7251,SPIN,28.4,14.3,W,W,62,-62
+J,7351,SPIN,28.4,23.1,W,W,62,-62
+J,7452,SPIN,28.4,31.6,B,W,62,-62
+J,7553,SPIN,28.4,40.1,W,W,62,-62
+J,7653,SPIN,28.4,48.6,W,W,62,-62
+J,7753,SPIN,28.4,57.2,W,W,62,-62
+J,7853,SPIN,28.5,65.7,W,W,62,-62
+J,7954,SPIN,28.5,74.4,W,W,62,-62
+J,8039,SETTLE,28.5,81.3,W,B,0,0
+J,8140,SETTLE,28.5,85.8,W,W,0,0
+J,8240,SETTLE,28.5,85.5,W,W,52,-52
+J,8340,SETTLE,28.5,90.0,W,W,0,0
+J,8411,DONE,28.5,89.6,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,8411,30.6,0.0,-89.6
+L,8411,WHITE,W,W,110,130,-89.6
+# AUTO 3.0 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,8461,33.9,0.7,-89.5
+U,8511,33.7,1.8,-88.6
+L,8511,WHITE,W,W,109,131,-88.6
+L,8531,EDGE,B,W,129,111,-88.1
+U,8561,33.4,3.0,-87.4
+U,8611,33.0,4.2,-87.5
+L,8631,EDGE,B,W,129,111,-87.7
+U,8662,33.3,5.3,-88.3
+L,8699,WHITE,W,W,109,131,-88.9
+U,8714,33.9,6.5,-89.0
+U,8765,17.4,7.6,-89.2
+L,8801,WHITE,W,W,108,132,-88.4
+U,8816,17.9,8.8,-88.2
+# something at 17.4 cm: measuring its width while driving past
+L,8833,EDGE,B,W,128,112,-87.6
+U,8868,16.1,10.0,-86.9
+U,8920,14.8,11.1,-87.2
+L,8935,EDGE,B,W,128,112,-87.6
+U,8970,14.7,12.3,-88.4
+L,8970,WHITE,W,W,108,132,-88.4
+U,9021,15.5,13.4,-89.1
+U,9072,16.3,14.6,-88.5
+L,9072,WHITE,W,W,107,133,-88.5
+L,9114,EDGE,B,W,126,114,-87.1
+U,9124,16.0,15.8,-86.7
+U,9174,16.6,16.8,-85.8
+L,9214,EDGE,B,W,119,121,-85.9
+U,9224,32.5,17.9,-86.0
+U,9276,32.9,19.1,-86.3
+L,9318,EDGE,B,W,125,115,-86.3
+U,9328,32.5,20.3,-86.2
+O,9328,CUBE,9.2,9.2,14.8,7.6,16.8,9,0
+# CUBE: seen 9.2 cm wide (9 readings), core 9.2 cm, at 14.8 cm (a cube's core there: at most 11.3 cm)$EVT,OBJ,CUBE,9.2,14.8,9,60.9*0F
+ -> its middle is now 6.9 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,917,398,519,0,0,0,-371,-383,3.4
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 0.9 s: edge 56 %, white 43 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 2.3 PWM towards the eye on the line
+# ultrasonic: 19 pings, echoes 19, sent while still busy 0
+$EVT,SCAN,19,19,14.7*44
+# side search: cube heard at x = 16.9, 14.8 cm away. Arm out to 740 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 3.9 s: PICK, axle at x = 52.3
+$EVT,STEP,PICK*44
+C,9723,4638,7935,5262,831,5.58,9.55,6.33,BACKGROUND,BLUE,0.396,0.445,661,0.00,68,887,56
+C,9886,4620,7911,5247,829,5.57,9.54,6.33,BACKGROUND,BLUE,0.198,0.223,330,1.00,143,887,58
+# colour: background (LED light back with nothing in front) R,G,B,C = 4679,8035,5322,842 - each reading = part of it + a cube colour
+C,10052,4737,8159,5397,854,5.55,9.55,6.32,BACKGROUND,BLUE,0.005,0.007,10,1.00,223,912,58
+C,10215,4707,8122,5373,846,5.56,9.60,6.35,NONE,BLUE,0.003,0.005,6,1.00,293,912,66
+C,10378,4778,8290,5451,870,5.49,9.53,6.27,NONE,BLUE,0.011,0.012,18,1.00,365,936,66
+C,10541,4745,8248,5426,866,5.48,9.52,6.27,NONE,BLUE,0.009,0.011,15,1.00,438,936,70
+C,10704,4552,7954,5234,839,5.43,9.48,6.24,NONE,BLUE,0.007,0.007,4,0.98,511,909,70
+C,10868,4534,7932,5219,836,5.42,9.49,6.24,NONE,BLUE,0.007,0.008,5,0.98,585,909,73
+C,11033,4467,7925,5213,826,5.41,9.59,6.31,NONE,BLUE,0.011,0.013,12,0.96,659,899,73
+C,11197,4452,7900,5199,822,5.42,9.61,6.32,NONE,BLUE,0.011,0.013,12,0.96,707,899,77
+# side search: slowly back
+C,11362,4396,7841,5156,820,5.36,9.56,6.29,NONE,BLUE,0.013,0.015,14,0.95,742,897,77
+C,11528,4388,7833,5150,817,5.37,9.59,6.30,NONE,BLUE,0.013,0.016,15,0.94,742,897,80
+C,11693,4372,7825,5121,815,5.36,9.60,6.28,NONE,BLUE,0.015,0.016,13,0.94,742,895,80
+C,11856,4372,7826,5127,815,5.36,9.60,6.29,NONE,BLUE,0.015,0.017,13,0.94,742,895,80
+C,12020,4432,7941,5099,820,5.40,9.68,6.22,NONE,YELLOW,0.018,0.018,6,0.96,742,900,80
+C,12186,4432,7948,5110,821,5.40,9.68,6.22,NONE,YELLOW,0.018,0.018,4,0.97,742,900,79
+C,12351,4663,8339,5027,850,5.49,9.81,5.91,NONE,YELLOW,0.024,0.039,60,0.94,742,929,79
+C,12514,4663,8351,5044,851,5.48,9.81,5.93,NONE,YELLOW,0.024,0.038,58,0.94,742,929,78
+C,12677,5818,10148,4907,998,5.83,10.17,4.92,YELLOW,YELLOW,0.035,0.136,284,0.87,742,1076,78
+C,12840,5849,10181,4924,1005,5.82,10.13,4.90,YELLOW,YELLOW,0.034,0.137,287,0.87,742,1076,71
+# side search: cube's middle is 3.3 cm BEFORE where the ultrasonic heard it (2 readings, strongest 287), 7.8 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 3.3 cm behind; look 1 peak after 7.8*6B
+# cube stop #1 finished, the robot -0.8 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#1: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 742 pulses: going on to 1243
+$EVT,PICK,SURE,E,742*33
+P,12887,EXTRA,742,160,0
+A,12958,SETTLE,20.45,21.55,1.10,0
+A,13008,MOVE,20.45,21.55,1.10,60
+P,13088,EXTRA,755,160,0
+A,13109,MOVE,21.22,21.55,0.33,60
+A,13119,SETTLE,21.33,21.55,0.22,0
+A,13219,SETTLE,21.49,21.55,0.06,0
+A,13290,DONE,21.49,21.55,0.06,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 436 ms, learned roll-on 0.23 cm, last PWM 60)
+P,13290,EXTRA,835,160,0
+P,13493,EXTRA,924,160,0
+P,13694,EXTRA,1018,160,0
+P,13894,EXTRA,1109,160,0
+P,14095,EXTRA,1191,100,0
+P,14296,EXTRA,1242,100,0
+# pick: closing the jaws at 1245 pulses
+$EVT,PICK,CLOSE,E,1245*47
+P,14306,CLOSE,1245,0,120
+P,14507,CLOSE,1247,0,120
+P,14708,CLOSE,1247,0,120
+P,14908,CLOSE,1247,0,120
+P,15109,CLOSE,1247,0,120
+P,15310,CLOSE,1247,0,120
+P,15510,CLOSE,1247,0,120
+P,15712,CLOSE,1247,0,120
+P,15912,CLOSE,1247,0,120
+P,16113,CLOSE,1247,0,120
+# pick: jaws closed, arm IN
+P,16314,RETRACT,1247,-160,0
+P,16514,RETRACT,1224,-160,0
+P,16715,RETRACT,1144,-160,0
+P,16916,RETRACT,1050,-160,0
+P,17117,RETRACT,955,-160,0
+P,17318,RETRACT,857,-160,0
+P,17518,RETRACT,762,-160,0
+P,17719,RETRACT,669,-160,0
+P,17920,RETRACT,575,-160,0
+P,18121,RETRACT,480,-160,0
+P,18322,RETRACT,385,-160,0
+P,18522,RETRACT,288,-160,0
+P,18723,RETRACT,190,-160,0
+P,18924,RETRACT,98,-100,0
+P,19125,RETRACT,39,-100,0
+P,19165,DONE,28,0,0
+# PICKED a YELLOW cube in 6.3 s: seen at 742 pulses out, jaws closed at 1245, arm back in (28 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 13.8 s: TURN 180, axle at x = 52.7
+$EVT,STEP,TURN*48
+T,19419,SPIN,0.0,W,W,-90,90
+T,19466,SPIN,0.5,B,W,-90,90
+T,19496,SPIN,3.1,W,W,-90,90
+T,19521,SPIN,6.9,W,B,-90,90
+T,19547,SPIN,9.4,W,W,-90,90
+T,19647,SPIN,22.8,W,W,-90,90
+T,19748,SPIN,36.1,W,W,-90,90
+T,19848,SPIN,49.7,W,W,-90,90
+T,19888,SPIN,55.0,B,W,-90,90
+T,19928,SPIN,60.2,B,B,-90,90
+T,19938,SPIN,61.5,W,B,-90,90
+T,19978,SPIN,66.7,W,W,-90,90
+T,20033,SPIN,75.1,B,W,-90,90
+T,20054,SPIN,77.9,W,W,-90,90
+T,20074,SPIN,80.6,W,B,-90,90
+T,20099,SPIN,83.3,W,W,-90,90
+T,20199,SPIN,96.2,W,W,-90,90
+T,20300,SPIN,108.0,W,W,-90,90
+T,20400,SPIN,119.6,W,W,-90,90
+T,20500,SPIN,130.3,W,W,-90,90
+T,20601,SPIN,139.5,W,W,-52,52
+T,20701,SPIN,143.4,W,W,-52,52
+T,20731,FAULT,144.6,W,W,0,0
+# 180-deg turn FAILED: sensor fault, stall or timeout
+# AUTO 15.3 s: FAILED, axle at x = 54.4
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: the 180-deg turn failed
+$EVT,AUTOTEST_FAILED,the 180-deg turn failed*37
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,1990
+$ACK,1990*64
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=35213 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,35250,DRIVE,0.0,0.0,W,W,110,110
+J,35353,DRIVE,1.9,1.7,W,W,104,115
+J,35454,DRIVE,4.2,2.1,W,W,103,116
+J,35554,DRIVE,6.4,2.4,W,W,102,117
+J,35654,DRIVE,8.6,2.3,W,W,102,117
+J,35755,DRIVE,10.8,2.0,W,W,103,116
+J,35855,DRIVE,12.9,2.0,W,W,104,115
+J,35956,DRIVE,15.1,1.9,W,W,104,115
+J,36056,DRIVE,17.3,1.6,W,W,105,114
+J,36157,DRIVE,19.4,1.3,W,W,106,113
+J,36257,DRIVE,21.5,1.0,W,W,107,112
+J,36357,DRIVE,23.6,1.2,W,W,106,113
+J,36377,FAILED,24.1,1.2,W,W,0,0
+# start move FAILED: no line found
+# AUTO 1.2 s: FAILED, axle at x = 55.4
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: did not join the line
+$EVT,AUTOTEST_FAILED,did not join the line*6B
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: MAN,2007,GRIP_OPEN_BIT
+# gripper OPEN +120 for 300 ms on DC output 4B  (from BT, t=43497 ms)
+$ACK,2007*60
+# gripper push done, jaws ~52 % closed (by the count)
+# HMI says: MAN,2021,GRIP_CLOSE
+# gripper CLOSE -120 for 949 ms on DC output 4B  (from BT, t=49712 ms)
+$ACK,2021*64
+# gripper push done, jaws ~99 % closed (by the count)
+# HMI says: MAN,2025,GRIP_CLOSE
+# gripper CLOSE -120 for 1 ms on DC output 4B  (from BT, t=51512 ms)
+$ACK,2025*60
+# gripper push done, jaws ~100 % closed (by the count)
+# HMI lost: no frame for 2 s
+# HMI connected: Bluetooth carries only its frames, the log goes to USB
+# HMI says: MAN,2034,ARM_IN
+# run 0,0,-100 for 400 ms  (from BT, t=57022 ms)
+$ACK,2034*60
+$STATE,READY,1*2D
+$EVT,GYRO,READY*0F
+E,57122,0,0,-100,-1255,-1511,5,0,0,-200
+E,57222,0,0,-100,-1255,-1511,-22,0,0,-270
+E,57322,0,0,-100,-1255,-1511,-41,0,0,-190
+T,400,0,0,-71
+# turned -0.0 deg (IMU, + = left)
+# stopped: time up
+# arm at 0 pulses from its inner end (OUT limit 1300)
+# HMI says: START,2051
+$ACK,2051*63
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=64640 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,64675,DRIVE,0.0,0.0,W,W,110,110
+J,64776,DRIVE,1.7,0.7,W,W,107,112
+J,64876,DRIVE,3.9,0.8,W,W,107,112
+J,64976,DRIVE,6.0,1.2,W,W,106,113
+J,65079,DRIVE,8.1,1.3,W,W,106,113
+J,65180,DRIVE,10.2,1.3,W,W,106,113
+J,65281,DRIVE,12.3,1.2,W,W,106,113
+J,65381,DRIVE,14.3,1.1,W,W,106,113
+J,65481,DRIVE,16.4,0.9,B,W,107,112
+J,65486,AXLE,16.5,0.9,B,B,107,112
+J,65586,AXLE,18.5,0.7,W,W,107,112
+J,65687,AXLE,20.6,0.8,W,W,107,112
+J,65787,AXLE,22.6,0.9,W,W,107,112
+J,65888,AXLE,24.5,1.0,W,W,106,113
+J,65988,AXLE,26.6,0.9,B,W,107,112
+J,66088,AXLE,28.5,0.7,W,W,0,0
+J,66189,AXLE,28.6,1.0,W,W,0,0
+J,66289,AXLE,28.6,1.0,W,W,0,0
+J,66325,SPIN,28.6,1.0,W,W,62,-62
+J,66425,SPIN,28.7,5.7,W,W,62,-62
+J,66525,SPIN,28.8,14.6,W,W,62,-62
+J,66625,SPIN,28.8,23.4,W,W,62,-62
+J,66726,SPIN,28.8,32.1,B,W,62,-62
+J,66827,SPIN,28.9,40.8,W,W,62,-62
+J,66927,SPIN,28.9,49.4,W,W,62,-62
+J,67027,SPIN,29.0,58.0,W,W,62,-62
+J,67127,SPIN,29.0,66.7,W,W,62,-62
+J,67228,SPIN,29.1,75.3,W,W,62,-62
+J,67298,SETTLE,29.1,81.5,W,B,0,0
+J,67398,SETTLE,29.1,85.1,W,W,0,0
+J,67499,SETTLE,29.1,85.1,W,W,52,-52
+J,67599,SETTLE,29.1,90.0,W,W,0,0
+J,67680,DONE,29.1,89.6,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,67680,30.6,0.0,-95.3
+L,67680,WHITE,W,W,110,130,-95.3
+# AUTO 3.0 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,67730,34.5,0.7,-95.1
+U,67780,33.4,1.8,-94.2
+L,67780,WHITE,W,W,109,131,-94.2
+L,67810,EDGE,B,W,129,111,-93.5
+U,67830,33.3,3.0,-93.1
+U,67880,33.1,4.1,-92.9
+L,67911,EDGE,B,W,129,111,-93.3
+U,67931,33.8,5.2,-93.8
+L,67956,WHITE,W,W,109,131,-94.3
+U,67981,33.7,6.3,-95.0
+U,68031,33.9,7.5,-94.9
+L,68056,WHITE,W,W,108,132,-94.4
+U,68081,33.8,8.6,-93.7
+U,68131,33.2,9.7,-92.6
+L,68131,EDGE,B,W,127,113,-92.6
+U,68182,33.3,10.9,-91.9
+U,68234,33.1,12.0,-92.4
+L,68234,EDGE,B,W,128,112,-92.4
+L,68279,WHITE,W,W,108,132,-93.3
+U,68284,33.4,13.2,-93.5
+U,68335,33.4,14.3,-93.6
+L,68380,WHITE,W,W,112,128,-92.8
+U,68385,33.1,15.4,-92.6
+L,68410,EDGE,B,W,126,114,-92.0
+U,68435,33.0,16.5,-91.5
+U,68485,33.3,17.6,-91.5
+L,68510,EDGE,B,W,118,122,-91.7
+U,68535,33.6,18.7,-92.0
+U,68587,34.3,19.9,-92.0
+L,68613,EDGE,B,W,122,118,-92.0
+U,68638,19.1,21.0,-92.0
+U,68688,34.8,22.1,-92.3
+L,68715,EDGE,B,W,122,118,-92.3
+U,68741,35.5,23.2,-92.3
+U,68794,18.0,24.3,-92.4
+L,68819,EDGE,B,W,120,120,-92.6
+L,68839,WHITE,W,W,113,127,-92.6
+U,68844,19.1,25.4,-92.6
+# something at 18.0 cm: measuring its width while driving past
+U,68896,17.8,26.6,-92.6
+L,68942,WHITE,W,W,112,128,-92.1
+U,68947,17.2,27.7,-92.1
+U,68999,17.2,28.8,-91.6
+L,69009,EDGE,B,W,125,115,-91.5
+U,69050,17.4,29.9,-91.2
+U,69101,18.8,31.0,-91.5
+L,69111,EDGE,B,W,117,123,-91.6
+U,69151,21.1,32.1,-91.6
+U,69203,33.1,33.2,-91.6
+L,69213,EDGE,B,W,119,121,-91.7
+U,69253,33.3,34.3,-91.9
+U,69303,32.9,35.4,-91.5
+O,69303,CUBE,7.8,6.7,17.2,24.3,32.1,8,0
+# CUBE: seen 7.8 cm wide (8 readings), core 6.7 cm, at 17.2 cm (a cube's core there: at most 11.5 cm)$EVT,OBJ,CUBE,7.8,17.2,8,75.2*0C
+ -> its middle is now 7.7 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1623,606,1017,0,0,0,-648,-656,3.8
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.6 s: edge 62 %, white 37 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 2.9 PWM towards the eye on the line
+# ultrasonic: 33 pings, echoes 33, sent while still busy 0
+$EVT,SCAN,33,33,17.2*42
+# side search: cube heard at x = 31.2, 17.2 cm away. Arm out to 968 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.7 s: PICK, axle at x = 67.4
+$EVT,STEP,PICK*44
+C,69697,3699,6372,4215,681,5.43,9.36,6.19,BACKGROUND,BLUE,0.396,0.446,530,0.00,73,740,59
+C,69862,3687,6354,4205,680,5.42,9.34,6.18,BACKGROUND,BLUE,0.198,0.223,264,1.00,149,740,60
+# colour: background (LED light back with nothing in front) R,G,B,C = 3660,6359,4208,673 - each reading = part of it + a cube colour
+C,70024,3633,6364,4210,666,5.45,9.56,6.32,BACKGROUND,BLUE,0.003,0.004,3,0.99,226,726,60
+C,70185,3614,6338,4195,660,5.48,9.60,6.36,NONE,BLUE,0.004,0.005,4,0.99,292,726,66
+C,70352,4947,8858,5865,805,6.15,11.00,7.29,NONE,BLUE,0.102,0.134,201,1.00,365,871,66
+C,70518,4847,8739,5792,792,6.12,11.03,7.31,NONE,BLUE,0.096,0.131,191,1.00,439,871,79
+C,70684,5237,9327,6146,980,5.34,9.52,6.27,NONE,BLUE,0.119,0.144,243,1.00,513,1059,79
+C,70849,5207,9290,6121,972,5.36,9.56,6.30,NONE,BLUE,0.117,0.143,240,1.00,587,1059,87
+C,71013,5083,9114,6001,952,5.34,9.57,6.30,NONE,BLUE,0.111,0.138,224,1.00,660,1039,87
+C,71178,5070,9089,5982,948,5.35,9.59,6.31,NONE,BLUE,0.110,0.137,222,1.00,734,1039,91
+C,71342,4978,8985,5912,935,5.32,9.61,6.32,NONE,BLUE,0.105,0.134,213,1.00,805,1026,91
+C,71504,4961,8958,5896,931,5.33,9.62,6.33,NONE,BLUE,0.104,0.133,211,1.00,878,1026,95
+C,71668,4945,8942,5887,926,5.34,9.66,6.36,NONE,BLUE,0.103,0.133,209,1.00,932,1021,95
+# side search: slowly back
+C,71833,4932,8923,5878,923,5.34,9.67,6.37,NONE,BLUE,0.102,0.133,208,1.00,972,1021,98
+C,71996,4893,8856,5835,919,5.32,9.64,6.35,NONE,BLUE,0.099,0.131,202,1.00,972,1017,98
+C,72162,4898,8872,5842,919,5.33,9.65,6.36,NONE,BLUE,0.100,0.131,203,1.00,972,1017,98
+C,72325,4758,8583,5650,897,5.30,9.57,6.30,NONE,BLUE,0.092,0.119,180,1.00,972,995,98
+C,72488,4781,8617,5670,901,5.31,9.56,6.29,NONE,BLUE,0.093,0.120,183,1.00,972,995,94
+C,72651,4392,7815,5154,838,5.24,9.33,6.15,NONE,BLUE,0.067,0.085,119,1.00,972,932,94
+C,72817,4448,7881,5201,848,5.25,9.29,6.13,NONE,BLUE,0.071,0.088,125,1.00,972,932,84
+C,72983,3448,6300,4114,681,5.06,9.25,6.04,NONE,BLUE,0.019,0.021,13,0.96,972,765,84
+C,73148,3460,6309,4122,687,5.04,9.18,6.00,NONE,BLUE,0.019,0.021,12,0.96,972,765,78
+C,73314,3718,6808,4333,687,5.41,9.91,6.31,NONE,YELLOW,0.028,0.029,28,1.00,972,765,78
+C,73477,3705,6814,4353,685,5.41,9.95,6.35,NONE,BLUE,0.028,0.030,24,1.00,972,765,80
+C,73638,5154,9217,4837,881,5.85,10.46,5.49,YELLOW,YELLOW,0.052,0.184,253,1.00,972,961,80
+C,73801,5155,9243,4862,883,5.84,10.47,5.51,YELLOW,YELLOW,0.054,0.184,255,1.00,972,961,78
+# side search: cube's middle is 6.7 cm BEFORE where the ultrasonic heard it (2 readings, strongest 255), 11.7 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 6.7 cm behind; look 1 peak after 11.7*52
+# cube stop #2 finished, the robot -0.8 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#2: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 972 pulses: going on to 1280 (cut at the OUT limit: the jaws will end SHORT of the cube; it is too far out for the arm)
+$EVT,PICK,SURE,E,972*3E
+P,73847,EXTRA,972,160,0
+A,73925,SETTLE,31.35,32.47,1.13,0
+A,73975,MOVE,31.35,32.47,1.13,60
+P,74055,EXTRA,986,160,0
+A,74075,MOVE,32.14,32.47,0.33,60
+A,74085,SETTLE,32.25,32.47,0.22,0
+A,74185,SETTLE,32.36,32.47,0.11,0
+A,74255,DONE,32.36,32.47,0.11,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 438 ms, learned roll-on 0.21 cm, last PWM 60)
+P,74255,EXTRA,1066,160,0
+P,74458,EXTRA,1154,160,0
+P,74659,EXTRA,1233,100,0
+# pick: closing the jaws at 1282 pulses
+$EVT,PICK,CLOSE,E,1282*4C
+P,74850,CLOSE,1282,0,120
+P,75051,CLOSE,1284,0,120
+P,75252,CLOSE,1284,0,120
+P,75452,CLOSE,1284,0,120
+P,75653,CLOSE,1284,0,120
+P,75854,CLOSE,1284,0,120
+P,76054,CLOSE,1284,0,120
+P,76256,CLOSE,1284,0,120
+P,76456,CLOSE,1284,0,120
+P,76657,CLOSE,1284,0,120
+# pick: jaws closed, arm IN
+P,76858,RETRACT,1284,-160,0
+P,77058,RETRACT,1261,-160,0
+P,77259,RETRACT,1183,-160,0
+P,77460,RETRACT,1088,-160,0
+P,77661,RETRACT,993,-160,0
+P,77862,RETRACT,896,-160,0
+P,78062,RETRACT,801,-160,0
+P,78263,RETRACT,709,-160,0
+P,78464,RETRACT,615,-160,0
+P,78665,RETRACT,520,-160,0
+P,78866,RETRACT,425,-160,0
+P,79066,RETRACT,328,-160,0
+P,79267,RETRACT,231,-160,0
+P,79468,RETRACT,137,-160,0
+P,79669,RETRACT,63,-100,0
+P,79799,DONE,28,0,0
+# PICKED a YELLOW cube in 6.0 s: seen at 972 pulses out, jaws closed at 1282, arm back in (28 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 15.2 s: TURN 180, axle at x = 63.6
+$EVT,STEP,TURN*48
+T,80050,SPIN,0.0,B,W,-90,90
+T,80131,SPIN,3.1,W,W,-90,90
+T,80161,SPIN,6.4,W,B,-90,90
+T,80181,SPIN,8.7,W,W,-90,90
+T,80282,SPIN,22.1,W,W,-90,90
+T,80382,SPIN,35.7,W,W,-90,90
+T,80482,SPIN,49.8,W,W,-90,90
+T,80532,SPIN,56.6,B,W,-90,90
+T,80572,SPIN,62.3,B,B,-90,90
+T,80582,SPIN,63.7,W,B,-90,90
+T,80623,SPIN,69.2,W,W,-90,90
+T,80723,SPIN,83.2,W,W,-90,90
+T,80824,SPIN,96.8,W,W,-90,90
+T,80924,SPIN,109.9,W,W,-90,90
+T,80934,SPIN,111.2,B,W,-90,90
+T,80984,SPIN,117.7,B,B,-90,90
+T,80994,SPIN,119.1,W,B,-90,90
+T,81044,SPIN,125.6,W,W,-90,90
+T,81145,SPIN,138.3,W,W,-52,52
+T,81245,SPIN,145.8,W,W,-52,52
+T,81346,SPIN,152.1,W,W,-52,52
+T,81446,SPIN,159.2,W,W,-52,52
+T,81546,SPIN,166.5,W,W,-52,52
+T,81632,SPIN,173.3,B,W,-52,52
+T,81637,VERIFY,173.3,B,W,0,0
+T,81682,VERIFY,176.2,W,W,0,0
+T,81782,VERIFY,176.3,W,W,0,0
+T,81883,VERIFY,176.3,W,W,0,0
+T,81888,ALIGNED,176.3,W,W,0,0
+# measured turn deg 176.3
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 17.2 s: RETURN to Habitat, axle at x = 63.6
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,81900,WHITE_AFTER_CROSS,W,W,170,70,84.1
+L,81956,EDGE,B,W,131,109,83.0
+L,82006,WHITE,W,W,111,129,80.3
+L,82106,WHITE,W,W,110,130,80.2
+L,82206,WHITE,W,W,94,146,82.3
+L,82267,EDGE,B,W,128,112,83.7
+L,82367,EDGE,B,W,128,112,85.7
+R,STOPPED,LEFT_EYE_ON_LINE,553,261,224,0,0,68,-218,-214,0.1
+# line following ended: near Habitat
+# followed 0.6 s: edge 40 %, white 47 %, both black 0 %, crossed 0 %, white after crossing 12 %
+# learned bias at the end: 1.3 PWM towards the eye on the line
+# AUTO 17.8 s: ZONE, last cm, axle at x = 51.5
+$EVT,STEP,ZONE*4B
+A,82441,SETTLE,0.00,0.73,0.73,0
+A,82546,SETTLE,0.11,0.73,0.62,0
+A,82646,SETTLE,0.11,0.73,0.62,0
+A,82656,MOVE,0.11,0.73,0.62,60
+A,82706,SETTLE,0.47,0.73,0.26,0
+A,82806,SETTLE,0.52,0.73,0.20,0
+A,82866,DONE,0.52,0.73,0.20,0
+# Habitat DONE: jaws 0.2 cm short of Habitat's middle (encoders) (1 moves in 425 ms, learned roll-on 0.18 cm, last PWM 60)
+# place: arm OUT from 25 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 18.2 s: PLACE, axle at x = 51.0
+$EVT,STEP,PLACE*0E
+D,82897,OUT,25,5,0
+D,83097,OUT,47,105,0
+D,83298,OUT,126,160,0
+D,83499,OUT,220,160,0
+D,83700,OUT,315,160,0
+D,83900,OUT,408,160,0
+D,84101,OUT,502,160,0
+D,84302,OUT,595,160,0
+D,84502,OUT,684,115,0
+D,84704,OUT,739,100,0
+D,84754,SETTLE,752,0,0
+D,84954,SETTLE,754,0,0
+D,85055,RETRACT,754,-5,-120
+D,85256,RETRACT,732,-105,-120
+D,85456,RETRACT,656,-160,-120
+D,85657,RETRACT,564,-160,-120
+D,85858,RETRACT,472,-160,-120
+D,86059,RETRACT,379,-160,120
+D,86260,RETRACT,283,-160,120
+D,86460,RETRACT,190,-160,120
+D,86661,RETRACT,101,-120,120
+D,86862,RETRACT,46,-100,120
+D,86932,CLOSE,28,0,120
+D,87133,CLOSE,26,0,120
+D,87334,DONE,26,0,0
+# PLACED in 4.5 s: jaws opened at 754 pulses, arm back in at 26
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 22.7 s: DONE, axle at x = 51.0
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,22.6*19
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2108
+$ACK,2108*6E
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=92779 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,92814,DRIVE,0.0,0.0,W,W,110,110
+J,92914,DRIVE,1.6,0.5,W,W,108,111
+J,93014,DRIVE,3.7,0.4,W,W,108,111
+J,93114,DRIVE,5.8,0.3,W,W,109,110
+J,93214,DRIVE,7.8,0.4,W,W,108,111
+J,93317,DRIVE,9.9,0.3,W,W,109,110
+J,93418,DRIVE,12.0,-0.0,W,W,110,109
+J,93518,DRIVE,14.0,-0.1,W,W,110,109
+J,93619,DRIVE,16.0,-0.1,B,B,110,109
+J,93624,AXLE,16.2,-0.1,B,B,110,109
+J,93724,AXLE,18.1,0.0,W,W,109,110
+J,93824,AXLE,20.1,0.1,W,W,109,110
+J,93925,AXLE,22.1,0.1,W,W,109,110
+J,94025,AXLE,24.1,0.1,W,W,109,110
+J,94126,AXLE,26.1,0.0,W,W,109,110
+J,94226,AXLE,28.0,-0.2,W,W,0,0
+J,94326,AXLE,28.3,0.2,W,W,0,0
+J,94427,AXLE,28.3,0.5,W,W,0,0
+J,94472,SPIN,28.3,0.5,W,W,62,-62
+J,94572,SPIN,28.2,4.8,W,W,62,-62
+J,94673,SPIN,28.2,13.6,W,W,62,-62
+J,94773,SPIN,28.3,22.1,W,W,62,-62
+J,94873,SPIN,28.3,30.4,B,W,62,-62
+J,94974,SPIN,28.3,38.5,W,W,62,-62
+J,95074,SPIN,28.4,46.9,W,W,62,-62
+J,95175,SPIN,28.4,55.1,W,W,62,-62
+J,95275,SPIN,28.5,63.3,W,W,62,-62
+J,95375,SPIN,28.5,71.3,W,W,62,-62
+J,95476,SPIN,28.5,79.7,W,W,62,-62
+J,95506,SETTLE,28.5,82.1,W,B,0,0
+J,95606,SETTLE,28.5,85.6,W,W,0,0
+J,95707,SETTLE,28.5,85.9,W,W,52,-52
+J,95807,SETTLE,28.5,89.7,W,W,0,0
+J,95882,DONE,28.5,89.6,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,95882,30.5,0.0,-98.6
+L,95882,WHITE,W,W,110,130,-98.6
+# AUTO 3.1 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,95932,33.7,0.7,-98.6
+U,95983,33.3,1.8,-97.7
+L,95983,WHITE,W,W,109,131,-97.7
+L,95993,EDGE,B,W,129,111,-97.5
+U,96033,33.1,3.0,-96.7
+U,96083,33.4,4.2,-96.5
+L,96093,EDGE,B,W,129,111,-96.6
+U,96133,33.5,5.3,-97.0
+U,96183,33.5,6.4,-98.2
+L,96188,WHITE,W,W,109,131,-98.2
+U,96235,33.8,7.6,-99.3
+U,96287,33.8,8.8,-99.1
+L,96293,WHITE,W,W,108,132,-98.9
+U,96339,33.8,10.0,-98.2
+U,96390,33.3,11.1,-97.1
+L,96395,WHITE,W,W,92,148,-97.1
+U,96440,33.3,12.2,-95.8
+L,96440,EDGE,B,W,127,113,-95.8
+U,96490,32.4,13.4,-93.7
+L,96510,WHITE,W,W,107,133,-93.4
+U,96540,32.7,14.5,-93.2
+U,96590,32.4,15.6,-92.8
+L,96610,WHITE,W,W,106,134,-92.6
+U,96640,33.2,16.7,-91.9
+L,96670,CROSSED,W,B,170,70,-91.2
+U,96690,33.4,17.8,-90.6
+U,96741,3.0,18.9,-91.6
+L,96766,WHITE_AFTER_CROSS,W,W,170,70,-93.0
+U,96791,3.3,19.9,-95.6
+# something at 3.0 cm: measuring its width while driving past
+L,96801,EDGE,B,W,123,117,-96.4
+L,96836,WHITE,W,W,107,133,-99.0
+U,96841,8.3,21.1,-99.6
+U,96891,33.9,22.1,-100.5
+L,96936,WHITE,W,W,106,134,-99.4
+U,96941,33.7,23.3,-99.0
+U,96993,33.2,24.4,-97.4
+O,96993,NOISE,2.2,1.1,3.3,18.9,21.1,3,0
+# NOISE: seen 2.2 cm wide (3 readings), core 1.1 cm, at 3.3 cm (a cube's core there: at most 10.1 cm)$EVT,OBJ,NOISE,2.2,3.3,3,66.9*7A
+ -> too small for a cube (stray echo), ignored
+L,97011,EDGE,B,W,129,111,-97.4
+U,97046,32.7,25.5,-96.0
+U,97098,32.6,26.6,-96.1
+L,97115,EDGE,B,W,122,118,-96.4
+U,97150,32.9,27.8,-96.7
+U,97200,33.3,28.8,-96.6
+L,97215,EDGE,B,W,127,113,-96.6
+U,97250,33.3,29.9,-96.8
+U,97300,33.2,31.0,-97.1
+L,97315,EDGE,B,W,122,118,-97.1
+U,97350,33.3,32.1,-97.1
+U,97401,33.3,33.2,-97.3
+L,97416,EDGE,B,W,123,117,-97.4
+L,97426,WHITE,W,W,107,133,-97.4
+U,97451,33.4,34.3,-97.6
+U,97501,32.3,35.4,-96.9
+L,97526,WHITE,W,W,111,129,-96.4
+L,97531,EDGE,B,W,125,115,-96.1
+U,97551,33.0,36.4,-95.6
+U,97601,32.9,37.5,-95.1
+L,97633,EDGE,B,W,119,121,-95.2
+U,97654,32.5,38.6,-95.3
+U,97707,30.3,39.8,-95.4
+L,97737,EDGE,B,W,123,117,-95.3
+U,97757,32.9,40.8,-95.3
+U,97807,32.5,41.9,-95.5
+L,97837,EDGE,B,W,120,120,-95.6
+U,97857,32.9,43.0,-95.6
+U,97909,32.8,44.1,-95.6
+L,97940,EDGE,B,W,120,120,-95.6
+U,97960,32.7,45.2,-95.7
+U,98011,32.8,46.3,-95.8
+L,98041,EDGE,B,W,120,120,-95.9
+U,98061,32.7,47.4,-95.9
+U,98111,32.7,48.5,-95.8
+L,98141,EDGE,B,W,121,119,-95.8
+U,98161,32.9,49.6,-95.9
+U,98211,32.1,50.6,-95.9
+L,98241,EDGE,B,W,121,119,-96.0
+U,98262,32.8,51.7,-96.0
+U,98314,32.8,52.8,-96.1
+L,98345,EDGE,B,W,122,118,-96.1
+U,98365,33.5,53.9,-96.2
+U,98417,33.4,55.0,-96.2
+L,98449,EDGE,B,W,124,116,-96.2
+U,98469,33.7,56.1,-96.1
+U,98523,33.9,57.2,-96.2
+L,98550,EDGE,B,W,122,118,-96.2
+U,98575,33.2,58.4,-96.3
+U,98625,33.1,59.4,-96.4
+L,98651,EDGE,B,W,123,117,-96.4
+U,98676,33.1,60.5,-96.4
+U,98726,33.1,61.6,-96.6
+L,98751,EDGE,B,W,122,118,-96.6
+U,98776,32.7,62.6,-96.7
+U,98827,33.1,63.7,-96.8
+L,98852,EDGE,B,W,123,117,-96.9
+U,98877,34.0,64.7,-97.0
+L,98887,WHITE,W,W,115,125,-97.0
+U,98927,33.8,65.8,-97.1
+U,98977,33.6,66.8,-96.9
+L,98987,WHITE,W,W,114,126,-96.8
+U,99027,33.3,67.9,-96.3
+L,99072,EDGE,B,W,127,113,-95.9
+U,99077,33.4,68.9,-95.7
+U,99127,32.8,70.0,-95.5
+L,99173,EDGE,B,W,119,121,-95.7
+U,99178,32.8,71.1,-95.8
+U,99228,32.7,72.2,-95.7
+R,STOPPED,LEFT_EYE_ON_LINE,3375,988,2256,0,96,35,-1325,-1321,2.8
+# line following ended: stopped by a key
+# followed 3.4 s: edge 66 %, white 29 %, both black 0 %, crossed 2 %, white after crossing 1 %
+# learned bias at the end: 1.6 PWM towards the eye on the line
+# ultrasonic: 67 pings, echoes 67, sent while still busy 0
+$EVT,SCAN,67,67,3.0*75
+# AUTO 6.5 s: FAILED, axle at x = 104.3
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: no cube up to the end of the line
+$EVT,AUTOTEST_FAILED,no cube up to the end of the line*64
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2130
+$ACK,2130*65
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=103433 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,103469,DRIVE,0.0,0.0,W,W,110,110
+J,103570,DRIVE,1.6,0.2,W,W,109,110
+J,103670,DRIVE,3.6,-0.0,W,W,110,109
+J,103772,DRIVE,5.6,-0.3,W,W,111,108
+J,103873,DRIVE,7.5,-0.4,W,W,111,108
+J,103974,DRIVE,9.5,-0.2,W,W,110,109
+J,104074,DRIVE,11.4,-0.2,W,W,110,109
+J,104175,DRIVE,13.3,0.0,W,W,109,110
+J,104275,DRIVE,15.3,0.0,W,W,109,110
+J,104325,AXLE,16.2,-0.1,B,B,110,109
+J,104426,AXLE,18.2,-0.2,W,W,110,109
+J,104526,AXLE,20.1,-0.0,W,W,110,109
+J,104627,AXLE,22.1,-0.2,W,W,110,109
+J,104727,AXLE,24.0,-0.3,W,W,110,109
+J,104827,AXLE,26.0,-0.5,W,W,111,108
+J,104928,AXLE,27.9,-0.5,W,W,111,108
+J,105028,AXLE,28.3,0.0,W,W,0,0
+J,105129,AXLE,28.3,0.1,W,W,0,0
+J,105189,SPIN,28.3,0.1,W,W,62,-62
+J,105289,SPIN,28.4,4.7,W,W,62,-62
+J,105389,SPIN,28.4,13.4,W,W,62,-62
+J,105490,SPIN,28.5,21.8,W,W,62,-62
+J,105590,SPIN,28.5,30.5,B,W,62,-62
+J,105691,SPIN,28.5,39.1,W,W,62,-62
+J,105791,SPIN,28.5,47.6,W,W,62,-62
+J,105891,SPIN,28.4,56.2,W,W,62,-62
+J,105992,SPIN,28.5,64.7,W,W,62,-62
+J,106092,SPIN,28.4,73.4,W,W,62,-62
+J,106193,SETTLE,28.4,81.8,W,W,0,0
+J,106293,SETTLE,28.5,85.5,B,W,0,0
+J,106343,DONE,28.5,85.0,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,106343,29.6,0.0,-109.5
+L,106343,EDGE,B,W,130,110,-109.5
+# AUTO 2.9 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,106393,33.3,0.7,-109.5
+U,106443,33.1,1.8,-109.8
+L,106443,EDGE,B,W,130,110,-109.8
+U,106496,33.1,3.0,-109.7
+L,106544,EDGE,B,W,131,109,-110.3
+U,106549,33.2,4.2,-110.3
+U,106600,33.1,5.3,-111.2
+L,106645,EDGE,B,W,131,109,-111.8
+U,106650,33.8,6.4,-111.9
+U,106700,33.3,7.5,-112.5
+L,106725,WHITE,W,W,111,129,-112.7
+U,106750,33.9,8.6,-112.9
+U,106800,33.4,9.7,-112.7
+L,106825,WHITE,W,W,110,130,-112.4
+U,106850,33.2,10.8,-111.8
+L,106885,EDGE,B,W,130,110,-111.3
+U,106900,32.9,11.9,-110.9
+U,106950,32.9,12.9,-110.8
+L,106986,EDGE,B,W,130,110,-111.2
+U,107001,33.3,14.0,-111.5
+L,107036,WHITE,W,W,110,130,-112.0
+U,107051,33.3,15.1,-112.3
+U,107101,10.5,16.1,-112.6
+L,107136,WHITE,W,W,114,126,-112.4
+U,107151,6.9,17.2,-112.2
+# something at 6.9 cm: measuring its width while driving past
+U,107201,5.6,18.3,-111.6
+L,107238,WHITE,W,W,93,147,-111.2
+U,107253,6.1,19.5,-111.2
+U,107304,6.5,20.6,-110.4
+L,107304,EDGE,B,W,131,109,-110.4
+U,107355,5.9,21.7,-108.6
+U,107405,33.1,22.8,-108.6
+L,107405,EDGE,B,W,125,115,-108.6
+U,107455,33.1,23.9,-109.7
+U,107505,33.1,24.9,-110.5
+O,107505,CUBE,5.5,4.4,5.9,16.1,21.7,6,0
+# CUBE: seen 5.5 cm wide (6 readings), core 4.4 cm, at 5.9 cm (a cube's core there: at most 10.4 cm)$EVT,OBJ,CUBE,5.5,5.9,6,66.9*3C
+ -> its middle is now 5.5 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1162,428,734,0,0,0,-468,-456,-0.9
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.2 s: edge 63 %, white 36 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 2.1 PWM towards the eye on the line
+# ultrasonic: 24 pings, echoes 24, sent while still busy 0
+$EVT,SCAN,24,24,5.6*75
+# close cube: heard 5.9 cm away, its middle 2.8 cm behind the ultrasonic. Back 1.0 cm (arm out to measure the background), turn 21.2 deg right, side search along that heading (10.1 cm away then), pick, back onto the line. s or space stops
+A,107505,SETTLE,25.76,24.81,-0.95,0
+# AUTO 4.1 s: PICK, axle at x = 57.0
+$EVT,STEP,PICK*44
+A,107606,SETTLE,25.76,24.81,-0.95,0
+A,107656,MOVE,25.73,24.81,-0.92,-60
+A,107756,SETTLE,25.02,24.81,-0.21,0
+A,107856,SETTLE,24.85,24.81,-0.04,0
+C,107909,4965,8538,5246,908,5.47,9.40,5.78,BACKGROUND,BLUE,0.424,0.428,677,0.00,114,963,55
+A,107951,DONE,24.85,24.81,-0.04,0
+# close cube C,108070,4944,8515,5229,905,5.46,9.41,5.78,BACKGROUND,BLUE,0.212,0.214,338,1.00,132,963,58
+# colour: background (LED light back with nothing in front) R,G,B,C = 4998,8567,5232,907 - each reading = part of it + a cube colour
+C,108233,5052,8618,5235,908,5.56,9.49,5.77,BACKGROUND,YELLOW,0.002,0.003,8,1.00,132,966,58
+S,108255,SETTLE,-111.85,-132.14,-20.29,0
+S,108355,SETTLE,-111.85,-132.14,-20.29,0
+S,108405,MOVE,-111.85,-132.14,-20.29,-62
+S,108506,MOVE,-115.09,-132.14,-17.04,-62
+S,108607,MOVE,-123.98,-132.14,-8.15,-62
+S,108697,SETTLE,-131.80,-132.14,-0.34,65
+S,108798,SETTLE,-133.56,-132.14,1.42,0
+S,108898,SETTLE,-132.96,-132.14,0.83,0
+S,108978,DONE,-132.96,-132.14,0.82,0
+# close cube # close cube: turned 21.8 deg right, cube ~10.1 cm away along the arm
+# side search: cube heard at x = 16.8, 10.1 cm away. Arm out to 290 pulses, on to the far end, then slowly back. s or space stops
+C,109325,3571,6184,3997,656,5.44,9.43,6.09,NONE,BLUE,0.005,0.027,34,0.69,196,712,56
+C,109488,3556,6169,3979,653,5.45,9.45,6.09,NONE,BLUE,0.004,0.027,34,0.69,254,712,59
+C,109649,3779,6608,4293,681,5.55,9.70,6.30,NONE,BLUE,0.007,0.033,44,0.73,294,740,59
+C,109812,3755,6587,4281,677,5.55,9.73,6.32,NONE,BLUE,0.007,0.034,45,0.72,294,740,63
+C,109977,3858,6777,4394,712,5.42,9.52,6.17,NONE,BLUE,0.003,0.032,45,0.74,294,775,63
+C,110141,3858,6770,4391,711,5.43,9.52,6.18,NONE,BLUE,0.003,0.032,45,0.74,294,775,64
+C,110306,3831,6798,4406,712,5.38,9.55,6.19,NONE,BLUE,0.003,0.035,49,0.74,294,776,64
+C,110469,3826,6792,4401,711,5.38,9.55,6.19,NONE,BLUE,0.003,0.035,49,0.74,294,776,65
+C,110635,3810,6804,4409,711,5.36,9.57,6.20,NONE,BLUE,0.005,0.037,51,0.74,294,776,65
+C,110798,3806,6800,4406,710,5.36,9.58,6.21,NONE,BLUE,0.005,0.037,51,0.74,294,776,66
+C,110964,3791,6805,4409,710,5.34,9.58,6.21,NONE,BLUE,0.006,0.038,53,0.73,294,776,66
+# side search: slowly back
+C,111129,3788,6802,4407,711,5.33,9.57,6.20,NONE,BLUE,0.006,0.038,53,0.73,294,776,65
+C,111292,3998,7261,4546,731,5.47,9.93,6.22,NONE,BLUE,0.017,0.032,40,0.79,294,796,65
+C,111458,3987,7262,4554,729,5.47,9.96,6.25,NONE,BLUE,0.018,0.033,42,0.79,294,796,67
+C,111621,5304,9826,4737,899,5.90,10.93,5.27,YELLOW,YELLOW,0.055,0.099,175,0.88,294,966,67
+C,111784,5316,9855,4766,901,5.90,10.94,5.29,YELLOW,YELLOW,0.055,0.099,173,0.89,294,966,65
+C,111948,44780,63697,8531,5313,8.43,11.99,1.61,YELLOW,YELLOW,0.042,0.524,6188,0.17,294,5378,65
+C,112113,44841,63754,8581,5332,8.41,11.96,1.61,YELLOW,YELLOW,0.042,0.524,6188,0.18,294,5378,46
+# side search: cube's middle is 2.5 cm BEFORE where the ultrasonic heard it (4 readings, strongest 6188), 6.0 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 2.5 cm behind; look 1 peak after 6.0*65
+# cube stop #3 finished, the robot -21.1 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#3: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 294 pulses: going on to 794
+$EVT,PICK,SURE,E,294*3D
+P,112159,EXTRA,294,160,0
+A,112229,SETTLE,21.14,22.24,1.10,0
+A,112279,MOVE,21.14,22.24,1.10,60
+P,112359,EXTRA,308,160,0
+A,112379,MOVE,21.88,22.24,0.36,60
+A,112389,SETTLE,21.99,22.24,0.25,0
+A,112490,SETTLE,22.13,22.24,0.11,0
+A,112560,DONE,22.13,22.24,0.11,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 434 ms, learned roll-on 0.22 cm, last PWM 60)
+P,112560,EXTRA,390,160,0
+P,112763,EXTRA,482,160,0
+P,112964,EXTRA,574,160,0
+P,113164,EXTRA,667,160,0
+P,113366,EXTRA,746,100,0
+# pick: closing the jaws at 794 pulses
+$EVT,PICK,CLOSE,E,794*7F
+P,113556,CLOSE,794,0,120
+P,113757,CLOSE,796,0,120
+P,113958,CLOSE,796,0,120
+P,114158,CLOSE,796,0,120
+P,114359,CLOSE,796,0,120
+P,114560,CLOSE,796,0,120
+P,114761,CLOSE,796,0,120
+P,114962,CLOSE,796,0,120
+P,115162,CLOSE,796,0,120
+P,115363,CLOSE,796,0,120
+# pick: jaws closed, arm IN
+P,115564,RETRACT,796,-160,0
+P,115765,RETRACT,773,-160,0
+P,115966,RETRACT,696,-160,0
+P,116166,RETRACT,602,-160,0
+P,116367,RETRACT,509,-160,0
+P,116568,RETRACT,414,-160,0
+P,116768,RETRACT,317,-160,0
+P,116970,RETRACT,220,-160,0
+P,117170,RETRACT,125,-100,0
+P,117371,RETRACT,56,-100,0
+P,117472,DONE,29,0,0
+# PICKED a YELLOW cube in 5.3 s: seen at 294 pulses out, jaws closed at 794, arm back in (29 pulses from its inner end)
+# g follows the line
+# close cube: back to where it turned, then to the line's heading
+A,117472,SETTLE,22.13,24.77,2.64,0
+A,117581,SETTLE,22.13,24.77,2.64,0
+A,117632,MOVE,22.13,24.77,2.64,90
+A,117732,MOVE,23.20,24.77,1.57,60
+A,117833,SETTLE,24.49,24.77,0.28,0
+A,117933,SETTLE,24.63,24.77,0.14,0
+A,118014,DONE,24.63,24.77,0.14,0
+# close cube S,118014,SETTLE,-131.14,-111.18,19.96,0
+S,118114,SETTLE,-131.14,-111.18,19.96,0
+S,118164,MOVE,-131.14,-111.18,19.96,62
+S,118264,MOVE,-128.11,-111.18,16.93,62
+S,118365,MOVE,-119.81,-111.18,8.63,62
+S,118455,SETTLE,-111.60,-111.18,0.42,-65
+S,118556,SETTLE,-109.84,-111.18,-1.34,0
+S,118656,SETTLE,-110.28,-111.18,-0.90,0
+S,118756,DONE,-110.30,-111.18,-0.87,0
+# close cube # close cube: back on the line's heading, 0.9 deg off
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 15.3 s: TURN 180, axle at x = 55.9
+$EVT,STEP,TURN*48
+T,119008,SPIN,0.0,B,W,-90,90
+T,119093,SPIN,3.0,W,W,-90,90
+T,119118,SPIN,6.3,W,B,-90,90
+T,119143,SPIN,8.8,W,W,-90,90
+T,119244,SPIN,22.3,W,W,-90,90
+T,119344,SPIN,35.9,W,W,-90,90
+T,119444,SPIN,49.8,W,W,-90,90
+T,119489,SPIN,56.7,B,W,-90,90
+T,119535,SPIN,61.9,B,B,-90,90
+T,119550,SPIN,64.5,W,B,-90,90
+T,119595,SPIN,69.7,W,W,-90,90
+T,119696,SPIN,83.1,W,W,-90,90
+T,119751,SPIN,91.4,B,W,-90,90
+T,119776,SPIN,94.2,W,W,-90,90
+T,119796,SPIN,96.9,W,B,-90,90
+T,119816,SPIN,99.6,W,W,-90,90
+T,119916,SPIN,113.6,W,W,-90,90
+T,120016,SPIN,127.4,W,W,-90,90
+T,120117,SPIN,140.1,W,W,-52,52
+T,120218,SPIN,146.2,W,W,-52,52
+T,120318,SPIN,152.8,W,W,-52,52
+T,120418,SPIN,159.6,W,W,-52,52
+T,120518,SPIN,166.7,W,W,-52,52
+T,120594,SPIN,172.5,B,W,-52,52
+T,120599,VERIFY,172.5,B,W,0,0
+T,120639,VERIFY,175.0,W,W,0,0
+T,120740,VERIFY,175.5,W,W,0,0
+T,120840,VERIFY,175.5,W,W,0,0
+T,120850,ALIGNED,175.5,W,W,0,0
+# measured turn deg 175.5
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 17.4 s: RETURN to Habitat, axle at x = 55.9
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,120862,WHITE_AFTER_CROSS,W,W,170,70,65.2
+L,120923,EDGE,B,W,131,109,63.9
+L,120963,WHITE,W,W,111,129,61.5
+L,121063,WHITE,W,W,110,130,61.4
+R,STOPPED,LEFT_EYE_ON_LINE,217,104,40,0,0,73,-84,-71,-3.5
+# line following ended: near Habitat
+# followed 0.2 s: edge 18 %, white 47 %, both black 0 %, crossed 0 %, white after crossing 33 %
+# learned bias at the end: 0.3 PWM towards the eye on the line
+# AUTO 17.6 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,121067,SETTLE,0.00,0.64,0.64,0
+A,121174,SETTLE,0.14,0.64,0.51,0
+A,121274,SETTLE,0.14,0.64,0.51,0
+A,121294,MOVE,0.14,0.64,0.51,60
+A,121334,SETTLE,0.39,0.64,0.26,0
+A,121434,SETTLE,0.47,0.64,0.18,0
+A,121494,DONE,0.47,0.64,0.18,0
+# Habitat DONE: jaws 0.2 cm short of Habitat's middle (encoders) (1 moves in 427 ms, learned roll-on 0.19 cm, last PWM 60)
+# place: arm OUT from 26 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 18.1 s: PLACE, axle at x = 50.9
+$EVT,STEP,PLACE*0E
+D,121526,OUT,26,5,0
+D,121726,OUT,48,105,0
+D,121926,OUT,128,160,0
+D,122127,OUT,222,160,0
+D,122328,OUT,316,160,0
+D,122528,OUT,411,160,0
+D,122730,OUT,506,160,0
+D,122930,OUT,598,160,0
+D,123131,OUT,688,115,0
+D,123332,OUT,742,100,0
+D,123362,SETTLE,750,0,0
+D,123563,SETTLE,752,0,0
+D,123663,RETRACT,752,-5,-120
+D,123864,RETRACT,730,-105,-120
+D,124064,RETRACT,654,-160,-120
+D,124266,RETRACT,561,-160,-120
+D,124466,RETRACT,470,-160,-120
+D,124667,RETRACT,375,-160,120
+D,124868,RETRACT,280,-160,120
+D,125068,RETRACT,188,-160,120
+D,125270,RETRACT,98,-120,120
+D,125470,RETRACT,42,-100,120
+D,125520,CLOSE,29,0,120
+D,125721,CLOSE,27,0,120
+D,125922,CLOSE,27,0,120
+D,125942,DONE,27,0,0
+# PLACED in 4.4 s: jaws opened at 752 pulses, arm back in at 27
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 22.5 s: DONE, axle at x = 50.9
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,22.5*1A
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2208
+$ACK,2208*6D
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=141933 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,141969,DRIVE,0.0,0.0,W,W,110,110
+J,142071,DRIVE,1.7,0.7,W,W,108,111
+J,142173,DRIVE,3.9,1.1,W,W,106,113
+J,142273,DRIVE,5.9,1.1,W,W,106,113
+J,142374,DRIVE,8.1,1.1,W,W,106,113
+J,142475,DRIVE,10.2,1.1,W,W,106,113
+J,142575,DRIVE,12.2,0.9,W,W,107,112
+J,142675,DRIVE,14.3,0.7,W,W,107,112
+J,142775,DRIVE,16.3,0.3,W,W,109,110
+J,142795,AXLE,16.8,0.3,B,B,109,110
+J,142896,AXLE,18.8,0.3,W,W,109,110
+J,142997,AXLE,20.8,0.2,W,W,109,110
+J,143097,AXLE,22.8,0.5,W,W,108,111
+J,143197,AXLE,24.8,0.8,W,W,107,112
+J,143297,AXLE,26.8,0.6,W,W,108,111
+J,143398,AXLE,28.7,1.1,W,W,0,0
+J,143499,AXLE,28.9,1.4,W,W,0,0
+J,143599,AXLE,28.9,1.4,W,W,0,0
+J,143634,SPIN,28.9,1.4,W,W,62,-62
+J,143734,SPIN,28.9,5.3,W,W,62,-62
+J,143835,SPIN,28.9,13.6,W,W,62,-62
+J,143935,SPIN,28.9,21.7,W,W,62,-62
+J,144036,SPIN,29.0,29.8,B,W,62,-62
+J,144136,SPIN,29.0,37.9,W,W,62,-62
+J,144236,SPIN,29.0,46.1,W,W,62,-62
+J,144336,SPIN,29.0,54.4,W,W,62,-62
+J,144437,SPIN,29.0,62.7,W,W,62,-62
+J,144538,SPIN,29.1,70.9,W,W,62,-62
+J,144638,SPIN,29.1,79.2,W,W,62,-62
+J,144663,SETTLE,29.1,81.7,W,B,0,0
+J,144763,SETTLE,29.1,85.2,W,W,0,0
+J,144864,SETTLE,29.0,85.5,W,W,52,-52
+J,144964,SETTLE,29.1,88.1,B,W,0,0
+J,145024,DONE,29.1,88.1,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,145024,30.3,0.0,-112.2
+L,145024,EDGE,B,W,130,110,-112.2
+# AUTO 3.1 s: SEEK the cube, axle at x = 31.2
+$EVT,STEP,SEEK*4D
+U,145075,33.9,0.7,-112.4
+L,145110,WHITE,W,W,110,130,-112.4
+U,145125,33.6,1.8,-112.6
+U,145175,33.5,3.0,-112.1
+L,145210,WHITE,W,W,109,131,-111.4
+L,145220,EDGE,B,W,129,111,-111.1
+U,145225,33.1,4.1,-110.8
+U,145275,33.0,5.2,-110.1
+L,145320,EDGE,B,W,129,111,-110.5
+U,145325,33.4,6.3,-110.7
+U,145377,33.5,7.5,-111.7
+L,145384,WHITE,W,W,110,130,-111.9
+U,145429,11.3,8.6,-112.6
+U,145479,8.9,9.7,-112.0
+# something at 8.9 cm: measuring its width while driving past
+L,145486,WHITE,W,W,109,131,-111.8
+U,145531,34.2,10.9,-111.0
+L,145566,EDGE,B,W,128,112,-110.2
+U,145581,7.2,12.0,-109.8
+U,145633,7.3,13.2,-109.4
+L,145669,EDGE,B,W,128,112,-109.9
+U,145684,35.7,14.3,-110.1
+U,145734,34.6,15.4,-110.8
+L,145750,WHITE,W,W,113,127,-110.9
+U,145785,33.3,16.6,-111.1
+O,145785,CUBE,4.5,3.4,7.3,8.6,13.2,4,0
+# CUBE: seen 4.5 cm wide (4 readings), core 3.4 cm, at 7.3 cm (a cube's core there: at most 10.5 cm)$EVT,OBJ,CUBE,4.5,7.3,4,58.9*3A
+ -> its middle is now 5.1 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,761,327,434,0,0,0,-308,-314,1.1
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 0.8 s: edge 57 %, white 42 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 2.1 PWM towards the eye on the line
+# ultrasonic: 16 pings, echoes 16, sent while still busy 0
+$EVT,SCAN,16,16,7.2*73
+# close cube: heard 7.3 cm away, its middle 2.4 cm behind the ultrasonic. Forward 0.9 cm (arm out to measure the background), turn 15.5 deg right, side search along that heading (10.1 cm away then), pick, back onto the line. s or space stops
+A,145785,SETTLE,17.42,18.32,0.90,0
+# AUTO 3.9 s: PICK, axle at x = 48.6
+$EVT,STEP,PICK*44
+A,145886,SETTLE,17.42,18.32,0.90,0
+A,145936,MOVE,17.39,18.32,0.93,60
+A,146026,SETTLE,18.08,18.32,0.24,0
+A,146126,SETTLE,18.22,18.32,0.10,0
+C,146194,5277,8801,4545,840,6.28,10.48,5.41,BACKGROUND,YELLOW,0.380,0.492,867,0.00,117,888,48
+A,146206,DONE,18.22,18.32,0.10,0
+# close cube C,146359,5265,8792,4546,838,6.28,10.49,5.42,BACKGROUND,YELLOW,0.190,0.246,433,1.00,132,888,50
+# colour: background (LED light back with nothing in front) R,G,B,C = 5306,8924,4554,896 - each reading = part of it + a cube colour
+# colour: that is NOT the plain mat (a cube or an edge under the sensor): using the mat's stored background
+C,146524,5347,9056,4562,953,5.61,9.50,4.79,BACKGROUND,YELLOW,0.021,0.104,237,0.82,132,1003,50
+S,146552,SETTLE,-111.50,-126.00,-14.50,0
+S,146653,SETTLE,-111.50,-126.00,-14.50,0
+S,146703,MOVE,-111.50,-126.00,-14.50,-62
+S,146804,MOVE,-114.69,-126.00,-11.31,-62
+S,146904,MOVE,-123.51,-126.00,-2.49,-52
+S,146934,SETTLE,-126.15,-126.00,0.15,65
+S,147034,SETTLE,-128.19,-126.00,2.19,0
+S,147135,SETTLE,-127.38,-126.00,1.37,0
+S,147215,DONE,-127.36,-126.00,1.36,0
+# close cube # close cube: turned 17.0 deg right, cube ~10.2 cm away along the arm
+# side search: cube heard at x = 10.2, 10.2 cm away. Arm out to 302 pulses, on to the far end, then slowly back. s or space stops
+C,147554,4263,7462,4620,774,5.51,9.64,5.97,NONE,YELLOW,0.013,0.025,38,0.88,194,832,58
+C,147720,4230,7418,4587,769,5.50,9.65,5.96,NONE,YELLOW,0.014,0.025,38,0.87,256,832,63
+C,147880,4506,7767,4961,814,5.54,9.54,6.09,NONE,YELLOW,0.005,0.012,22,0.94,298,877,63
+# IMU read failed (cable?) - c to recalibrate when stopped
+$EVT,GYRO,NOT_READY*05
+C,148043,4480,7747,4946,810,5.53,9.56,6.11,NONE,YELLOW,0.006,0.012,21,0.94,306,877,67
+# IMU answers again, calibration kept
+$EVT,GYRO,READY*0F
+C,148207,4519,7867,5016,830,5.44,9.48,6.04,NONE,YELLOW,0.008,0.013,19,0.95,306,897,67
+C,148370,4513,7860,5011,829,5.44,9.48,6.04,NONE,YELLOW,0.008,0.013,19,0.95,306,897,68
+C,148535,4485,7886,5026,828,5.42,9.52,6.07,NONE,YELLOW,0.012,0.014,15,0.96,306,896,68
+C,148699,4482,7877,5020,827,5.42,9.52,6.07,NONE,YELLOW,0.011,0.014,15,0.96,306,896,69
+C,148860,4459,7893,5031,827,5.39,9.54,6.08,NONE,YELLOW,0.014,0.015,12,0.96,306,896,69
+C,149023,4452,7885,5026,826,5.39,9.55,6.08,NONE,YELLOW,0.014,0.015,11,0.96,306,896,70
+C,149188,4440,7896,5031,827,5.37,9.55,6.08,NONE,YELLOW,0.016,0.016,10,0.96,306,897,70
+# side search: slowly back
+C,149351,4438,7891,5028,826,5.37,9.55,6.09,NONE,YELLOW,0.016,0.016,10,0.96,306,897,71
+C,149517,4674,8379,5028,846,5.52,9.90,5.94,NONE,YELLOW,0.025,0.039,56,0.95,306,917,71
+C,149680,4678,8393,5047,847,5.52,9.91,5.96,NONE,YELLOW,0.025,0.039,54,0.96,306,917,70
+C,149846,8091,16524,4992,1188,6.81,13.91,4.20,NONE,YELLOW,0.141,0.357,790,0.82,306,1258,70
+C,150011,8169,16636,5077,1194,6.84,13.93,4.25,NONE,YELLOW,0.140,0.357,789,0.83,306,1258,64
+C,150177,62368,65276,9830,8407,7.42,7.76,1.17,SATURATED,YELLOW,0.135,0.457,7453,0.03,306,8471,64
+C,150343,62391,65275,9840,8425,7.41,7.75,1.17,SATURATED,YELLOW,0.135,0.457,7453,0.03,306,8471,46
+C,150508,10135,15118,4782,2881,3.52,5.25,1.66,NONE,YELLOW,0.146,0.325,1020,0.69,306,2927,46
+C,150671,10087,15064,4719,2866,3.52,5.26,1.65,NONE,YELLOW,0.146,0.325,1023,0.68,306,2927,61
+C,150835,3972,6985,4177,784,5.07,8.91,5.33,NONE,YELLOW,0.025,0.043,60,0.79,306,845,61
+C,150998,3956,6948,4141,777,5.09,8.94,5.33,NONE,YELLOW,0.024,0.044,62,0.78,306,845,68
+# side search: nothing seen, so nearly straight: arm closer, slowly forward
+C,151163,3979,7409,4832,721,5.52,10.28,6.70,NONE,BLUE,0.029,0.036,34,0.86,306,789,68
+C,151326,3947,7374,4810,718,5.50,10.27,6.70,NONE,BLUE,0.030,0.037,35,0.86,323,789,71
+C,151489,4327,7803,5114,817,5.30,9.55,6.26,NONE,BLUE,0.016,0.020,22,0.94,367,888,71
+C,151653,4318,7794,5106,816,5.29,9.55,6.26,NONE,BLUE,0.016,0.021,23,0.94,400,888,72
+C,151818,4161,7238,4723,793,5.25,9.13,5.96,NONE,YELLOW,0.010,0.010,1,0.90,400,865,72
+C,151984,4187,7260,4738,796,5.26,9.12,5.95,NONE,YELLOW,0.009,0.009,3,0.91,400,865,69
+C,152150,3569,6575,4251,665,5.37,9.89,6.39,NONE,BLUE,0.025,0.029,20,0.78,400,734,69
+C,152315,3556,6580,4256,665,5.35,9.89,6.40,NONE,BLUE,0.026,0.030,22,0.78,400,734,69
+C,152481,4514,8153,5084,811,5.57,10.05,6.27,NONE,YELLOW,0.025,0.027,19,0.97,400,880,69
+C,152647,4517,8172,5105,811,5.57,10.08,6.29,NONE,YELLOW,0.025,0.027,17,0.98,400,880,69
+C,152812,6543,12422,4975,1068,6.13,11.63,4.66,YELLOW,YELLOW,0.086,0.236,446,0.87,400,1137,69
+C,152975,6591,12483,5041,1073,6.14,11.63,4.70,YELLOW,YELLOW,0.084,0.237,443,0.89,400,1137,64
+# side search: cube's middle is 0.0 cm BEFORE where the ultrasonic heard it (2 readings, strongest 446), 8.1 cm after the start of look 2. Going there, then the pick
+$EVT,WHY,cube 0.0 cm behind; look 2 peak after 8.1*6E
+# cube stop #4 finished, the robot -15.4 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#4: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 400 pulses: going on to 806
+$EVT,PICK,SURE,E,400*36
+P,153022,EXTRA,400,160,0
+A,153092,SETTLE,20.01,18.18,-1.83,0
+A,153142,MOVE,20.01,18.18,-1.83,-60
+P,153222,EXTRA,416,160,0
+A,153242,MOVE,19.26,18.18,-1.09,-60
+A,153322,SETTLE,18.47,18.18,-0.29,0
+A,153422,SETTLE,18.36,18.18,-0.18,0
+P,153422,EXTRA,494,160,0
+A,153482,DONE,18.36,18.18,-0.18,0
+# line-up DONE: jaws 0.2 cm AHEAD of the cube's middle (encoders) (1 moves in 492 ms, learned roll-on 0.21 cm, last PWM 60)
+P,153622,EXTRA,585,160,0
+P,153824,EXTRA,678,160,0
+P,154024,EXTRA,757,100,0
+# pick: closing the jaws at 808 pulses
+$EVT,PICK,CLOSE,E,808*75
+P,154225,CLOSE,808,0,120
+P,154426,CLOSE,810,0,120
+P,154626,CLOSE,810,0,120
+P,154827,CLOSE,810,0,120
+P,155028,CLOSE,810,0,120
+P,155229,CLOSE,810,0,120
+P,155430,CLOSE,810,0,120
+P,155630,CLOSE,810,0,120
+P,155831,CLOSE,810,0,120
+P,156032,CLOSE,810,0,120
+# pick: jaws closed, arm IN
+P,156233,RETRACT,810,-160,0
+P,156434,RETRACT,787,-160,0
+P,156634,RETRACT,711,-160,0
+P,156835,RETRACT,616,-160,0
+P,157036,RETRACT,522,-160,0
+P,157237,RETRACT,428,-160,0
+P,157438,RETRACT,329,-160,0
+P,157638,RETRACT,232,-160,0
+P,157839,RETRACT,137,-160,0
+P,158040,RETRACT,62,-100,0
+P,158160,DONE,29,0,0
+# PICKED a YELLOW cube in 5.2 s: seen at 400 pulses out, jaws closed at 808, arm back in (29 pulses from its inner end)
+# g follows the line
+# close cube: back to where it turned, then to the line's heading
+A,158160,SETTLE,18.36,18.22,-0.14,0
+A,158261,SETTLE,18.36,18.22,-0.14,0
+A,158311,DONE,18.36,18.22,-0.14,0
+# close cube S,158311,SETTLE,-127.23,-110.32,16.91,0
+S,158411,SETTLE,-127.23,-110.32,16.91,0
+S,158462,MOVE,-127.23,-110.32,16.91,62
+S,158562,MOVE,-124.05,-110.32,13.73,62
+S,158662,MOVE,-115.89,-110.32,5.57,62
+S,158722,SETTLE,-110.72,-110.32,0.41,-65
+S,158823,SETTLE,-109.03,-110.32,-1.29,0
+S,158923,SETTLE,-109.71,-110.32,-0.61,0
+S,159014,DONE,-109.73,-110.32,-0.59,0
+# close cube # close cube: back on the line's heading, 0.6 deg off
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 17.1 s: TURN 180, axle at x = 49.7
+$EVT,STEP,TURN*48
+T,159267,SPIN,0.0,B,W,-90,90
+T,159343,SPIN,2.7,W,W,-90,90
+T,159368,SPIN,6.2,W,B,-90,90
+T,159388,SPIN,8.8,W,W,-90,90
+T,159489,SPIN,22.6,W,W,-90,90
+T,159589,SPIN,36.4,W,W,-90,90
+T,159689,SPIN,49.7,W,W,-90,90
+T,159739,SPIN,56.3,B,W,-90,90
+T,159779,SPIN,61.6,B,B,-90,90
+T,159819,SPIN,67.0,W,B,-90,90
+T,159865,SPIN,72.2,W,W,-90,90
+T,159965,SPIN,85.5,W,W,-90,90
+T,160065,SPIN,98.0,W,W,-90,90
+T,160166,SPIN,110.0,W,W,-90,90
+T,160266,SPIN,121.6,W,W,-90,90
+T,160367,SPIN,133.5,W,W,-90,90
+T,160467,SPIN,143.2,W,W,-52,52
+T,160568,SPIN,148.1,W,W,-52,52
+T,160668,SPIN,154.1,W,W,-52,52
+T,160768,SPIN,160.3,W,W,-52,52
+T,160783,FAULT,161.5,W,W,0,0
+# 180-deg turn FAILED: sensor fault, stall or timeout
+# AUTO 18.8 s: FAILED, axle at x = 51.4
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: the 180-deg turn failed
+$EVT,AUTOTEST_FAILED,the 180-deg turn failed*37
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: STOP,2257
+$ACK,2257*67
+$STATE,ESTOP,1*3B
+$STATE,WAIT_RESUME,1*2B
+# HMI says: RESUME,2267
+$ACK,2267*64
+$STATE,READY,1*2D
+# HMI says: MAN,2270,GRIP_OPEN_BIT
+# gripper OPEN +120 for 300 ms on DC output 4B  (from BT, t=171362 ms)
+$ACK,2270*62
+# gripper push done, jaws ~52 % closed (by the count)
+# HMI says: MAN,2278,GRIP_CLOSE
+# gripper CLOSE -120 for 949 ms on DC output 4B  (from BT, t=174817 ms)
+$ACK,2278*6A
+# gripper push done, jaws ~100 % closed (by the count)
+# HMI says: START,2296
+$ACK,2296*6A
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=183067 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,183102,DRIVE,0.0,0.0,W,W,110,110
+J,183204,DRIVE,1.8,1.4,W,W,105,114
+J,183306,DRIVE,4.2,1.7,W,W,104,115
+J,183407,DRIVE,6.4,2.2,W,W,103,116
+J,183507,DRIVE,8.6,2.2,W,W,103,116
+J,183607,DRIVE,10.8,2.4,W,W,102,117
+J,183710,DRIVE,13.0,2.2,W,W,103,116
+J,183811,DRIVE,15.2,1.9,W,W,104,115
+J,183861,AXLE,16.3,1.7,B,B,104,115
+J,183962,AXLE,18.4,1.3,W,W,105,114
+J,184062,AXLE,20.5,0.9,W,W,107,112
+J,184163,AXLE,22.6,0.9,W,W,107,112
+J,184263,AXLE,24.7,1.1,W,W,106,113
+J,184363,AXLE,26.7,1.3,B,B,106,113
+J,184464,AXLE,28.3,0.3,W,W,0,0
+J,184564,AXLE,28.3,-0.3,W,W,0,0
+J,184664,AXLE,28.3,-0.2,W,W,0,0
+J,184684,SPIN,28.3,-0.2,W,W,62,-62
+J,184784,SPIN,28.2,4.2,W,W,62,-62
+J,184885,SPIN,28.2,12.4,W,W,62,-62
+J,184986,SPIN,28.1,17.6,W,B,62,-62
+J,185086,SPIN,28.0,24.6,B,W,62,-62
+J,185187,SPIN,28.0,30.9,W,W,62,-62
+J,185287,SPIN,27.9,34.6,W,W,62,-62
+J,185387,SPIN,27.9,40.3,W,W,62,-62
+J,185488,SPIN,27.9,42.6,W,W,62,-62
+J,185588,SPIN,27.8,45.5,W,W,62,-62
+J,185688,SPIN,27.7,52.1,W,W,62,-62
+J,185788,SPIN,27.8,60.7,W,W,62,-62
+J,185889,SPIN,27.8,69.7,W,B,62,-62
+J,185949,SETTLE,27.9,75.2,B,W,0,0
+J,186050,SETTLE,27.9,78.7,W,W,0,0
+J,186100,DONE,27.9,78.4,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,186100,30.7,0.0,-101.9
+L,186100,WHITE,W,W,110,130,-101.9
+# AUTO 3.0 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,186151,34.0,0.7,-101.8
+U,186201,33.1,1.8,-100.7
+L,186201,WHITE,W,W,109,131,-100.7
+L,186211,EDGE,B,W,129,111,-100.4
+U,186251,32.6,3.0,-99.3
+L,186271,WHITE,W,W,109,131,-99.0
+U,186301,32.7,4.2,-99.1
+U,186351,32.2,5.4,-99.1
+L,186371,WHITE,W,W,108,132,-99.1
+L,186396,CROSSED,W,B,170,70,-98.9
+U,186401,31.7,6.6,-98.7
+U,186451,31.8,7.7,-99.4
+L,186491,WHITE_AFTER_CROSS,W,W,170,70,-102.6
+U,186501,32.5,8.9,-103.6
+L,186521,EDGE,B,W,129,111,-105.7
+U,186551,35.1,10.1,-108.5
+L,186556,WHITE,W,W,109,131,-108.5
+U,186603,37.2,11.3,-110.4
+U,186654,35.6,12.5,-109.7
+L,186661,WHITE,W,W,108,132,-109.5
+U,186707,34.6,13.8,-108.9
+L,186737,EDGE,B,W,127,113,-108.2
+U,186757,33.7,14.9,-107.7
+U,186807,33.1,16.1,-107.9
+L,186838,EDGE,B,W,124,116,-108.4
+U,186859,32.9,17.3,-108.9
+U,186911,33.5,18.5,-110.0
+L,186933,WHITE,W,W,108,132,-110.1
+U,186963,33.4,19.7,-110.1
+L,187004,EDGE,B,W,131,109,-109.2
+U,187014,33.2,20.8,-108.9
+U,187064,32.8,22.0,-107.6
+L,187104,EDGE,B,W,129,111,-107.5
+U,187114,32.7,23.1,-107.6
+U,187164,32.9,24.3,-108.3
+L,187204,EDGE,B,W,124,116,-108.8
+U,187214,32.9,25.4,-108.8
+U,187264,33.0,26.6,-108.7
+L,187304,EDGE,B,W,122,118,-108.7
+U,187314,33.0,27.7,-108.7
+U,187365,32.6,28.9,-108.9
+L,187405,EDGE,B,W,120,120,-109.0
+U,187415,32.5,30.0,-109.1
+U,187465,33.0,31.2,-109.4
+L,187505,EDGE,B,W,122,118,-109.5
+U,187515,33.3,32.3,-109.5
+U,187565,33.0,33.4,-109.6
+L,187606,EDGE,B,W,122,118,-109.7
+U,187617,33.0,34.5,-109.7
+U,187668,33.1,35.6,-109.8
+L,187709,EDGE,B,W,120,120,-110.0
+U,187719,33.1,36.8,-110.1
+U,187771,33.0,37.9,-110.2
+L,187811,EDGE,B,W,123,117,-110.3
+U,187821,32.8,39.0,-110.3
+U,187873,32.8,40.2,-110.5
+L,187914,EDGE,B,W,121,119,-110.8
+U,187924,33.1,41.3,-110.8
+L,187972,WHITE,W,W,115,125,-111.2
+U,187977,33.2,42.5,-111.2
+U,188028,33.2,43.6,-111.2
+L,188075,WHITE,W,W,114,126,-110.8
+U,188080,33.2,44.7,-110.7
+L,188120,EDGE,B,W,128,112,-110.3
+U,188130,33.1,45.8,-110.2
+U,188180,32.9,46.9,-110.1
+L,188220,EDGE,B,W,120,120,-110.4
+U,188230,33.1,48.0,-110.5
+U,188281,33.3,49.2,-110.8
+L,188321,EDGE,B,W,125,115,-110.7
+U,188331,33.3,50.2,-110.7
+U,188381,33.6,51.3,-110.9
+L,188421,EDGE,B,W,124,116,-110.9
+U,188431,33.3,52.3,-110.9
+U,188481,33.4,53.4,-111.1
+L,188481,WHITE,W,W,115,125,-111.1
+U,188533,33.6,54.5,-111.2
+U,188584,33.5,55.6,-110.8
+L,188584,WHITE,W,W,114,126,-110.8
+U,188635,33.6,56.6,-110.3
+L,188640,EDGE,B,W,127,113,-110.3
+U,188685,34.8,57.7,-110.0
+U,188735,35.7,58.8,-110.4
+L,188740,EDGE,B,W,120,120,-110.4
+U,188785,33.4,59.8,-110.4
+U,188835,33.2,60.9,-110.4
+L,188840,EDGE,B,W,122,118,-110.4
+U,188886,33.5,61.9,-110.6
+U,188938,33.1,63.1,-110.6
+L,188944,EDGE,B,W,123,117,-110.7
+U,188989,32.7,64.2,-110.8
+U,189041,33.1,65.3,-110.8
+L,189047,EDGE,B,W,125,115,-110.8
+U,189093,33.7,66.4,-110.8
+U,189147,33.6,67.5,-111.1
+L,189147,EDGE,B,W,121,119,-111.1
+U,189199,33.1,68.7,-111.1
+U,189249,33.5,69.7,-111.0
+L,189249,EDGE,B,W,126,114,-111.0
+U,189300,33.3,70.7,-111.0
+L,189340,WHITE,W,W,115,125,-111.3
+U,189350,33.1,71.8,-111.3
+R,STOPPED,LEFT_EYE_ON_LINE,3295,850,2320,0,95,30,-1360,-1285,-9.4
+# line following ended: stopped by a key
+# followed 3.3 s: edge 70 %, white 25 %, both black 0 %, crossed 2 %, white after crossing 0 %
+# learned bias at the end: 0.3 PWM towards the eye on the line
+# ultrasonic: 65 pings, echoes 65, sent while still busy 0
+$EVT,SCAN,65,65,30.7*42
+# AUTO 6.3 s: FAILED, axle at x = 104.3
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: no cube up to the end of the line
+$EVT,AUTOTEST_FAILED,no cube up to the end of the line*64
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2336
+$ACK,2336*61
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=202927 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,202961,DRIVE,0.0,0.0,W,W,110,110
+J,203063,DRIVE,1.6,-0.4,W,W,111,108
+J,203164,DRIVE,3.7,-0.1,W,W,110,109
+J,203265,DRIVE,5.8,1.2,W,W,106,113
+J,203365,DRIVE,7.8,1.0,W,W,107,112
+J,203465,DRIVE,9.7,0.9,W,W,107,112
+J,203565,DRIVE,11.8,1.0,W,W,107,112
+J,203666,DRIVE,13.8,0.9,W,W,107,112
+J,203752,AXLE,15.5,0.9,B,B,107,112
+J,203852,AXLE,17.5,0.9,W,W,107,112
+J,203952,AXLE,19.5,0.8,W,W,107,112
+J,204052,AXLE,21.4,0.8,W,W,107,112
+J,204153,AXLE,23.4,0.8,W,W,107,112
+J,204254,AXLE,25.3,1.0,W,W,107,112
+J,204356,AXLE,27.4,0.9,W,W,0,0
+J,204456,AXLE,27.6,1.0,W,W,0,0
+J,204557,AXLE,27.6,1.0,W,W,0,0
+J,204602,SPIN,27.6,1.0,W,W,62,-62
+J,204703,SPIN,27.6,5.6,W,W,62,-62
+J,204803,SPIN,27.6,14.2,W,W,62,-62
+J,204903,SPIN,27.7,22.3,W,B,62,-62
+J,205003,SPIN,27.7,31.0,B,W,62,-62
+J,205104,SPIN,27.8,39.0,W,W,62,-62
+J,205204,SPIN,27.8,47.4,W,W,62,-62
+J,205305,SPIN,27.9,55.5,W,W,62,-62
+J,205405,SPIN,27.9,63.5,W,W,62,-62
+J,205505,SPIN,28.0,71.7,W,W,62,-62
+J,205606,SPIN,28.0,79.7,W,W,62,-62
+J,205636,SETTLE,28.0,82.2,W,B,0,0
+J,205736,SETTLE,28.0,85.8,B,W,0,0
+J,205787,DONE,28.0,85.8,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,205787,30.2,0.0,-119.3
+L,205787,EDGE,B,W,130,110,-119.3
+# AUTO 2.9 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,205839,33.5,0.7,-119.1
+U,205889,33.2,1.8,-119.5
+L,205889,EDGE,B,W,130,110,-119.5
+U,205941,33.3,3.1,-120.0
+U,205992,33.6,4.3,-120.8
+L,205992,EDGE,B,W,131,109,-120.8
+U,206043,34.0,5.4,-121.9
+L,206078,WHITE,W,W,111,129,-122.5
+U,206093,34.1,6.5,-122.8
+U,206143,7.2,7.7,-123.3
+L,206178,WHITE,W,W,110,130,-122.9
+U,206193,7.5,8.8,-122.5
+# something at 7.2 cm: measuring its width while driving past
+U,206243,7.4,9.9,-121.6
+L,206278,WHITE,W,W,94,146,-121.0
+U,206294,8.5,11.0,-120.6
+L,206300,EDGE,B,W,129,111,-120.4
+U,206346,33.8,12.2,-119.6
+U,206399,33.6,13.3,-119.8
+L,206405,EDGE,B,W,129,111,-120.1
+U,206450,33.4,14.5,-121.0
+O,206450,CUBE,3.4,3.4,7.4,7.7,11.0,4,0
+# CUBE: seen 3.4 cm wide (4 readings), core 3.4 cm, at 7.4 cm (a cube's core there: at most 10.5 cm)$EVT,OBJ,CUBE,3.4,7.4,4,56.8*34
+ -> its middle is now 5.1 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,663,222,441,0,0,0,-280,-266,-1.7
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 0.7 s: edge 66 %, white 33 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 0.9 PWM towards the eye on the line
+# ultrasonic: 14 pings, echoes 14, sent while still busy 0
+$EVT,SCAN,14,14,7.2*73
+# close cube: heard 7.4 cm away, its middle 2.4 cm behind the ultrasonic. Forward 1.1 cm (arm out to measure the background), turn 14.7 deg right, side search along that heading (10.1 cm away then), pick, back onto the line. s or space stops
+A,206450,SETTLE,15.30,16.43,1.13,0
+# AUTO 3.5 s: PICK, axle at x = 46.5
+$EVT,STEP,PICK*44
+A,206551,SETTLE,15.33,16.43,1.10,0
+A,206602,MOVE,15.33,16.43,1.10,60
+A,206702,SETTLE,16.15,16.43,0.27,0
+A,206803,SETTLE,16.26,16.43,0.16,0
+C,206858,5303,8875,4156,777,6.82,11.42,5.35,BACKGROUND,YELLOW,0.359,0.525,868,0.00,116,827,50
+A,206911,SETTLE,16.26,16.43,0.16,0
+A,206961,DONE,16.26,16.43,0.16,0
+# close cube C,207021,5309,8883,4169,777,6.83,11.43,5.37,BACKGROUND,YELLOW,0.180,0.262,434,1.00,132,827,50
+# colour: background (LED light back with nothing in front) R,G,B,C = 5487,9263,4136,888 - each reading = part of it + a cube colour
+# colour: that is NOT the plain mat (a cube or an edge under the sensor): using the mat's stored background
+C,207185,5664,9643,4102,998,5.68,9.66,4.11,BACKGROUND,YELLOW,0.036,0.164,374,0.71,132,1048,50
+S,207216,SETTLE,-122.22,-137.13,-14.91,0
+S,207316,SETTLE,-122.22,-137.13,-14.91,0
+S,207366,MOVE,-122.22,-137.13,-14.91,-62
+S,207466,MOVE,-125.69,-137.13,-11.44,-62
+S,207566,MOVE,-134.59,-137.13,-2.54,-52
+S,207596,SETTLE,-137.32,-137.13,0.19,65
+S,207696,SETTLE,-139.56,-137.13,2.43,0
+S,207797,SETTLE,-138.56,-137.13,1.43,0
+S,207897,DONE,-138.55,-137.13,1.42,0
+# close cube # close cube: turned 16.5 deg right, cube ~10.2 cm away along the arm
+# side search: cube heard at x = 8.3, 10.2 cm away. Arm out to 306 pulses, on to the far end, then slowly back. s or space stops
+C,208241,3785,6649,4330,686,5.52,9.69,6.31,NONE,BLUE,0.010,0.010,4,0.82,195,746,60
+C,208406,3769,6622,4308,684,5.51,9.68,6.30,NONE,BLUE,0.010,0.010,3,0.82,259,746,62
+C,208568,4242,7366,4804,769,5.52,9.58,6.25,NONE,YELLOW,0.005,0.005,1,0.92,302,831,62
+C,208731,4209,7344,4789,765,5.50,9.60,6.26,NONE,BLUE,0.007,0.007,2,0.91,310,831,66
+C,208894,4320,7558,4910,793,5.45,9.53,6.19,NONE,YELLOW,0.008,0.008,1,0.94,310,859,66
+C,209059,4313,7547,4903,792,5.45,9.53,6.19,NONE,YELLOW,0.008,0.008,1,0.94,310,859,67
+C,209222,4288,7576,4919,793,5.41,9.55,6.20,NONE,BLUE,0.011,0.011,5,0.93,310,860,67
+C,209387,4280,7566,4913,791,5.41,9.57,6.21,NONE,BLUE,0.011,0.012,5,0.93,310,860,69
+C,209549,4265,7583,4923,792,5.39,9.57,6.22,NONE,BLUE,0.013,0.014,8,0.93,310,861,69
+C,209712,4265,7578,4921,791,5.39,9.58,6.22,NONE,BLUE,0.013,0.014,8,0.93,310,861,70
+# side search: slowly back
+# colour: the chip never says VALID, reading by time instead
+C,209963,4239,7586,4927,789,5.37,9.61,6.24,UNSURE,BLUE,0.015,0.017,12,0.92,310,859,70
+C,210126,4236,7581,4928,789,5.37,9.61,6.25,UNSURE,BLUE,0.015,0.017,12,0.92,310,859,70
+C,210292,4775,8601,5034,851,5.61,10.11,5.92,NONE,YELLOW,0.030,0.052,76,0.95,310,921,70
+C,210458,4780,8625,5062,853,5.60,10.11,5.93,NONE,YELLOW,0.030,0.052,73,0.96,310,921,68
+C,210623,22122,42210,6419,1905,11.61,22.16,3.37,NONE,YELLOW,0.197,0.557,3150,0.53,310,1973,68
+C,210786,22260,42368,6537,1927,11.55,21.99,3.39,NONE,YELLOW,0.195,0.556,3153,0.55,310,1973,46
+C,210949,50731,60386,7525,7711,6.58,7.83,0.98,YELLOW,YELLOW,0.083,0.494,6558,0.00,310,7757,46
+C,211112,50661,60304,7461,7702,6.58,7.83,0.97,YELLOW,YELLOW,0.083,0.494,6547,0.00,310,7757,55
+# side search: cube's middle is 2.8 cm BEFORE where the ultrasonic heard it (2 readings, strongest 6558), 6.4 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 2.8 cm behind; look 1 peak after 6.4*6C
+# cube stop #5 finished, the robot -14.7 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#5: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 310 pulses: going on to 809
+$EVT,PICK,SURE,E,310*30
+P,211159,EXTRA,310,160,0
+A,211230,SETTLE,11.81,13.47,1.66,0
+A,211280,MOVE,11.81,13.47,1.66,60
+P,211360,EXTRA,327,160,0
+A,211381,MOVE,12.60,13.47,0.87,60
+A,211441,SETTLE,13.26,13.47,0.21,0
+A,211542,SETTLE,13.43,13.47,0.04,0
+P,211562,EXTRA,405,160,0
+A,211612,DONE,13.43,13.47,0.04,0
+# line-up DONE: jaws 0.0 cm short of the cube's middle (encoders) (1 moves in 486 ms, learned roll-on 0.23 cm, last PWM 60)
+P,211762,EXTRA,497,160,0
+P,211963,EXTRA,590,160,0
+P,212164,EXTRA,683,160,0
+P,212364,EXTRA,761,100,0
+# pick: closing the jaws at 809 pulses
+$EVT,PICK,CLOSE,E,809*74
+P,212555,CLOSE,809,0,120
+P,212756,CLOSE,811,0,120
+P,212957,CLOSE,811,0,120
+P,213158,CLOSE,811,0,120
+P,213358,CLOSE,811,0,120
+P,213559,CLOSE,811,0,120
+P,213760,CLOSE,811,0,120
+P,213961,CLOSE,811,0,120
+P,214162,CLOSE,811,0,120
+P,214362,CLOSE,811,0,120
+# pick: jaws closed, arm IN
+P,214563,RETRACT,811,-160,0
+P,214764,RETRACT,788,-160,0
+P,214965,RETRACT,712,-160,0
+P,215166,RETRACT,618,-160,0
+P,215366,RETRACT,525,-160,0
+P,215567,RETRACT,430,-160,0
+P,215768,RETRACT,334,-160,0
+P,215968,RETRACT,237,-160,0
+P,216170,RETRACT,142,-160,0
+P,216370,RETRACT,67,-100,0
+P,216511,DONE,29,0,0
+# PICKED a YELLOW cube in 5.4 s: seen at 310 pulses out, jaws closed at 809, arm back in (29 pulses from its inner end)
+# g follows the line
+# close cube: back to where it turned, then to the line's heading
+A,216511,SETTLE,13.43,16.32,2.89,0
+A,216620,SETTLE,13.43,16.32,2.89,0
+A,216670,MOVE,13.43,16.32,2.89,90
+A,216770,MOVE,14.61,16.32,1.71,60
+A,216870,MOVE,15.91,16.32,0.41,60
+A,216880,SETTLE,16.04,16.32,0.28,0
+A,216980,SETTLE,16.21,16.32,0.11,0
+A,217060,DONE,16.21,16.32,0.11,0
+# close cube S,217060,SETTLE,-136.11,-122.03,14.07,0
+S,217161,SETTLE,-136.11,-122.03,14.08,0
+S,217211,MOVE,-136.12,-122.03,14.08,62
+S,217312,MOVE,-132.38,-122.03,10.35,62
+S,217412,MOVE,-122.98,-122.03,0.95,52
+S,217422,SETTLE,-122.08,-122.03,0.05,-65
+S,217522,SETTLE,-119.98,-122.03,-2.05,0
+S,217622,SETTLE,-120.82,-122.03,-1.21,0
+S,217723,DONE,-120.82,-122.03,-1.21,0
+# close cube # close cube: back on the line's heading, 1.2 deg off
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 14.8 s: TURN 180, axle at x = 47.5
+$EVT,STEP,TURN*48
+T,217977,SPIN,0.0,W,W,-90,90
+T,218037,SPIN,1.6,B,W,-90,90
+T,218062,SPIN,3.6,W,W,-90,90
+T,218087,SPIN,7.4,W,B,-90,90
+T,218107,SPIN,10.1,W,W,-90,90
+T,218209,SPIN,24.4,W,W,-90,90
+T,218310,SPIN,38.0,W,W,-90,90
+T,218411,SPIN,51.3,W,W,-90,90
+T,218446,SPIN,56.7,B,W,-90,90
+T,218471,SPIN,59.5,W,W,-90,90
+T,218491,SPIN,62.2,W,B,-90,90
+T,218517,SPIN,66.2,W,W,-90,90
+T,218617,SPIN,79.4,W,W,-90,90
+T,218717,SPIN,93.1,W,W,-90,90
+T,218817,SPIN,106.7,W,W,-90,90
+T,218918,SPIN,120.4,W,W,-90,90
+T,219019,SPIN,134.8,W,W,-90,90
+T,219119,SPIN,146.0,W,W,-52,52
+T,219219,SPIN,152.5,W,W,-52,52
+T,219319,SPIN,160.6,W,W,-52,52
+T,219420,SPIN,168.1,W,W,-52,52
+T,219505,SPIN,174.3,B,W,-52,52
+T,219510,VERIFY,175.0,B,W,0,0
+T,219546,VERIFY,177.1,W,W,0,0
+T,219646,VERIFY,177.9,W,W,0,0
+T,219746,VERIFY,177.9,W,W,0,0
+T,219761,ALIGNED,177.9,W,W,0,0
+# measured turn deg 177.9
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 16.8 s: ZONE, last cm, axle at x = 47.5
+$EVT,STEP,ZONE*4B
+A,219761,SETTLE,0.00,-3.29,-3.29,0
+A,219866,SETTLE,0.00,-3.29,-3.29,0
+A,219916,MOVE,0.00,-3.29,-3.29,-90
+A,220017,MOVE,-1.21,-3.29,-2.08,-90
+A,220118,MOVE,-2.61,-3.29,-0.68,-60
+A,220158,SETTLE,-3.08,-3.29,-0.21,0
+A,220258,SETTLE,-3.25,-3.29,-0.04,0
+A,220358,SETTLE,-3.22,-3.29,-0.07,0
+A,220428,DONE,-3.22,-3.29,-0.07,0
+# Habitat DONE: jaws 0.1 cm AHEAD of Habitat's middle (encoders) (1 moves in 667 ms, learned roll-on 0.22 cm, last PWM 60)
+# place: arm OUT from 26 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 17.5 s: PLACE, axle at x = 50.7
+$EVT,STEP,PLACE*0E
+D,220460,OUT,26,5,0
+D,220660,OUT,48,105,0
+D,220860,OUT,126,160,0
+D,221061,OUT,221,160,0
+D,221262,OUT,315,160,0
+D,221462,OUT,409,160,0
+D,221664,OUT,503,160,0
+D,221864,OUT,596,160,0
+D,222065,OUT,685,115,0
+D,222266,OUT,740,100,0
+D,222306,SETTLE,750,0,0
+D,222507,SETTLE,753,0,0
+D,222607,RETRACT,753,-5,-120
+D,222808,RETRACT,731,-105,-120
+D,223008,RETRACT,656,-160,-120
+D,223210,RETRACT,563,-160,-120
+D,223410,RETRACT,472,-160,-120
+D,223611,RETRACT,378,-160,120
+D,223812,RETRACT,282,-160,120
+D,224012,RETRACT,189,-160,120
+D,224214,RETRACT,99,-120,120
+D,224414,RETRACT,43,-100,120
+D,224464,CLOSE,30,0,120
+D,224665,CLOSE,28,0,120
+D,224866,CLOSE,28,0,120
+D,224886,DONE,28,0,0
+# PLACED in 4.5 s: jaws opened at 753 pulses, arm back in at 28
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 22.0 s: DONE, axle at x = 50.7
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,21.9*15
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2396
+$ACK,2396*6B
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=232144 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,232180,DRIVE,0.0,0.0,W,W,110,110
+J,232280,DRIVE,1.6,-0.4,W,W,111,108
+J,232380,DRIVE,3.7,-0.6,W,W,111,108
+J,232483,DRIVE,5.9,-0.5,W,W,111,108
+J,232584,DRIVE,7.9,-0.6,W,W,111,108
+J,232684,DRIVE,9.9,-0.4,W,W,111,108
+J,232785,DRIVE,11.9,-0.1,W,W,110,109
+J,232885,DRIVE,13.9,-0.2,W,W,110,109
+J,232985,DRIVE,15.9,-0.0,W,W,110,109
+J,233020,AXLE,16.6,-0.0,B,B,110,109
+J,233121,AXLE,18.7,-0.2,W,W,110,109
+J,233221,AXLE,20.7,-0.3,W,W,110,109
+J,233322,AXLE,22.7,-0.5,W,W,111,108
+J,233422,AXLE,24.7,-0.7,W,W,111,108
+J,233522,AXLE,26.7,-0.6,W,W,111,108
+J,233623,AXLE,28.6,-0.6,W,W,0,0
+J,233723,AXLE,28.7,-0.2,W,W,0,0
+J,233824,AXLE,28.7,-0.1,W,W,0,0
+J,233859,SPIN,28.7,-0.1,W,W,62,-62
+J,233959,SPIN,28.7,4.3,W,W,62,-62
+J,234059,SPIN,28.6,13.2,W,W,62,-62
+J,234160,SPIN,28.7,22.1,W,B,62,-62
+J,234261,SPIN,28.7,31.0,B,W,62,-62
+J,234361,SPIN,28.7,39.9,W,W,62,-62
+J,234461,SPIN,28.7,48.7,W,W,62,-62
+J,234561,SPIN,28.7,57.6,W,W,62,-62
+J,234662,SPIN,28.7,66.4,W,W,62,-62
+J,234763,SPIN,28.8,75.6,W,W,62,-62
+J,234833,SETTLE,28.8,81.8,W,W,0,0
+J,234933,SETTLE,28.8,85.7,B,W,0,0
+J,234983,DONE,28.8,85.0,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,234983,30.3,0.0,-122.1
+L,234983,EDGE,B,W,130,110,-122.1
+# AUTO 2.8 s: SEEK the cube, axle at x = 31.2
+$EVT,STEP,SEEK*4D
+U,235034,33.7,0.7,-122.2
+U,235084,33.2,1.8,-122.5
+L,235084,EDGE,B,W,130,110,-122.5
+U,235134,33.6,3.0,-122.5
+U,235184,33.5,4.1,-123.0
+L,235184,EDGE,B,W,131,109,-123.0
+U,235234,33.6,5.3,-123.9
+U,235284,33.8,6.4,-124.7
+L,235284,EDGE,B,W,131,109,-124.7
+U,235335,34.1,7.5,-125.4
+L,235335,WHITE,W,W,111,129,-125.4
+U,235385,13.9,8.6,-125.7
+U,235435,12.3,9.7,-125.3
+# something at 12.3 cm: measuring its width while driving past
+L,235435,WHITE,W,W,110,130,-125.3
+U,235486,11.4,10.8,-124.3
+L,235526,EDGE,B,W,129,111,-123.6
+U,235536,11.6,11.9,-123.4
+U,235586,14.3,13.0,-123.2
+L,235626,EDGE,B,W,129,111,-123.7
+U,235636,12.4,14.0,-123.8
+L,235681,WHITE,W,W,110,130,-124.5
+U,235686,36.4,15.1,-124.6
+U,235736,35.2,16.2,-125.3
+L,235781,WHITE,W,W,114,126,-125.2
+U,235786,35.2,17.3,-125.1
+O,235786,CUBE,5.4,5.4,11.6,8.6,14.0,6,0
+# CUBE: seen 5.4 cm wide (6 readings), core 5.4 cm, at 11.6 cm (a cube's core there: at most 11.0 cm)$EVT,OBJ,CUBE,5.4,11.6,6,59.3*01
+ -> its middle is now 5.4 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,803,296,507,0,0,0,-331,-316,-3.0
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 0.8 s: edge 63 %, white 36 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 1.5 PWM towards the eye on the line
+# ultrasonic: 17 pings, echoes 17, sent while still busy 0
+$EVT,SCAN,17,17,11.4*42
+# side search: cube heard at x = 15.3, 11.6 cm away. Arm out to 432 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 3.6 s: PICK, axle at x = 49.3
+$EVT,STEP,PICK*44
+C,236178,4309,7366,4881,775,5.56,9.50,6.30,BACKGROUND,BLUE,0.397,0.445,614,0.00,97,829,54
+C,236343,4290,7344,4864,773,5.55,9.50,6.29,BACKGROUND,BLUE,0.198,0.223,306,1.00,173,829,56
+# colour: background (LED light back with nothing in front) R,G,B,C = 4361,7472,4942,786 - each reading = part of it + a cube colour
+C,236508,4432,7599,5020,798,5.55,9.52,6.29,BACKGROUND,BLUE,0.007,0.007,10,1.00,251,854,56
+C,236672,4402,7560,4999,790,5.57,9.57,6.33,NONE,BLUE,0.004,0.005,7,1.00,320,854,64
+C,236835,4805,8577,5259,861,5.58,9.96,6.11,NONE,YELLOW,0.033,0.062,90,1.00,382,925,64
+C,237001,4807,8603,5289,861,5.58,9.99,6.14,NONE,YELLOW,0.036,0.062,92,1.00,424,925,64
+C,237162,6252,11865,5038,1446,4.32,8.21,3.48,YELLOW,YELLOW,0.094,0.250,398,0.96,435,1510,64
+C,237325,6214,11817,5013,1441,4.31,8.20,3.48,YELLOW,YELLOW,0.095,0.249,396,0.95,435,1510,69
+C,237488,6164,10684,5013,1090,5.66,9.80,4.60,YELLOW,YELLOW,0.036,0.183,328,0.95,435,1159,69
+C,237651,6153,10674,5009,1092,5.63,9.77,4.59,YELLOW,YELLOW,0.036,0.183,327,0.95,435,1159,67
+# side search: slowly back
+C,237817,6138,10688,5019,1091,5.63,9.80,4.60,YELLOW,YELLOW,0.037,0.184,325,0.95,435,1158,67
+C,237983,6137,10679,5012,1090,5.63,9.80,4.60,YELLOW,YELLOW,0.037,0.183,325,0.95,435,1158,68
+C,238145,9887,17844,5064,1350,7.32,13.22,3.75,YELLOW,YELLOW,0.098,0.378,1036,0.80,435,1418,68
+C,238310,9921,17886,5091,1352,7.34,13.23,3.77,YELLOW,YELLOW,0.098,0.378,1037,0.80,435,1418,66
+# side search: cube's middle is 1.5 cm AFTER where the ultrasonic heard it (4 readings, strongest 1037), 2.3 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 1.5 cm ahead; look 1 peak after 2.3*04
+# cube stop #6 finished, the robot -0.5 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#6: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 435 pulses: going on to 935
+$EVT,PICK,SURE,E,435*30
+P,238356,EXTRA,435,160,0
+A,238426,SETTLE,23.78,24.85,1.07,0
+A,238476,MOVE,23.78,24.85,1.07,60
+P,238557,EXTRA,452,160,0
+A,238577,MOVE,24.55,24.85,0.30,60
+A,238587,SETTLE,24.66,24.85,0.19,0
+A,238688,SETTLE,24.80,24.85,0.06,0
+P,238758,EXTRA,529,160,0
+A,238768,DONE,24.80,24.85,0.06,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 445 ms, learned roll-on 0.22 cm, last PWM 60)
+P,238958,EXTRA,622,160,0
+P,239159,EXTRA,714,160,0
+P,239360,EXTRA,804,160,0
+P,239561,EXTRA,885,100,0
+# pick: closing the jaws at 936 pulses
+$EVT,PICK,CLOSE,E,936*79
+P,239762,CLOSE,936,0,120
+P,239962,CLOSE,939,0,120
+P,240163,CLOSE,939,0,120
+P,240364,CLOSE,939,0,120
+P,240565,CLOSE,939,0,120
+P,240766,CLOSE,939,0,120
+P,240966,CLOSE,939,0,120
+P,241167,CLOSE,939,0,120
+P,241368,CLOSE,939,0,120
+P,241568,CLOSE,939,0,120
+# pick: jaws closed, arm IN
+P,241770,RETRACT,939,-160,0
+P,241970,RETRACT,916,-160,0
+P,242171,RETRACT,835,-160,0
+P,242372,RETRACT,742,-160,0
+P,242572,RETRACT,650,-160,0
+P,242774,RETRACT,556,-160,0
+P,242974,RETRACT,463,-160,0
+P,243175,RETRACT,367,-160,0
+P,243376,RETRACT,270,-160,0
+P,243576,RETRACT,175,-160,0
+P,243777,RETRACT,87,-100,0
+P,243978,RETRACT,31,-100,0
+P,243988,DONE,28,0,0
+# PICKED a YELLOW cube in 5.7 s: seen at 435 pulses out, jaws closed at 936, arm back in (28 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 11.8 s: TURN 180, axle at x = 56.0
+$EVT,STEP,TURN*48
+T,244242,SPIN,0.0,B,W,-90,90
+T,244322,SPIN,3.1,W,W,-90,90
+T,244342,SPIN,5.5,W,B,-90,90
+T,244367,SPIN,9.4,W,W,-90,90
+T,244469,SPIN,23.0,W,W,-90,90
+T,244571,SPIN,36.4,W,W,-90,90
+T,244671,SPIN,49.9,W,W,-90,90
+T,244716,SPIN,56.7,B,W,-90,90
+T,244762,SPIN,61.9,B,B,-90,90
+T,244777,SPIN,64.5,W,B,-90,90
+T,244817,SPIN,69.6,W,W,-90,90
+T,244917,SPIN,82.5,W,W,-90,90
+T,245002,SPIN,93.0,B,W,-90,90
+T,245022,SPIN,95.7,W,W,-90,90
+T,245042,SPIN,98.5,W,B,-90,90
+T,245067,SPIN,102.5,W,W,-90,90
+T,245168,SPIN,116.2,W,W,-90,90
+T,245269,SPIN,129.9,W,W,-90,90
+T,245369,SPIN,142.9,W,W,-52,52
+T,245469,SPIN,148.9,W,W,-52,52
+T,245569,SPIN,156.2,W,W,-52,52
+T,245670,SPIN,163.6,W,W,-52,52
+T,245771,SPIN,171.2,W,W,-52,52
+T,245786,SPIN,172.0,B,W,-52,52
+T,245791,VERIFY,172.7,B,W,0,0
+T,245836,VERIFY,175.3,W,W,0,0
+T,245936,VERIFY,175.7,W,W,0,0
+T,246036,VERIFY,175.7,W,W,0,0
+T,246041,ALIGNED,175.7,W,W,0,0
+# measured turn deg 175.7
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 13.9 s: RETURN to Habitat, axle at x = 56.0
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,246053,WHITE_AFTER_CROSS,W,W,170,70,51.7
+L,246110,EDGE,B,W,131,109,50.5
+L,246155,WHITE,W,W,111,129,48.2
+L,246255,WHITE,W,W,110,130,47.2
+R,STOPPED,LEFT_EYE_ON_LINE,220,106,45,0,0,69,-84,-71,-4.2
+# line following ended: near Habitat
+# followed 0.2 s: edge 20 %, white 48 %, both black 0 %, crossed 0 %, white after crossing 31 %
+# learned bias at the end: 0.3 PWM towards the eye on the line
+# AUTO 14.1 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,246261,SETTLE,0.00,0.70,0.70,0
+A,246366,SETTLE,0.14,0.70,0.56,0
+A,246456,MOVE,0.14,0.70,0.56,60
+A,246506,SETTLE,0.50,0.70,0.20,0
+A,246606,SETTLE,0.55,0.70,0.15,0
+A,246666,DONE,0.55,0.70,0.15,0
+# Habitat DONE: jaws 0.1 cm short of Habitat's middle (encoders) (1 moves in 405 ms, learned roll-on 0.18 cm, last PWM 60)
+# place: arm OUT from 26 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 14.5 s: PLACE, axle at x = 50.9
+$EVT,STEP,PLACE*0E
+D,246697,OUT,26,5,0
+D,246897,OUT,48,105,0
+D,247098,OUT,127,160,0
+D,247298,OUT,220,160,0
+D,247499,OUT,315,160,0
+D,247700,OUT,409,160,0
+D,247901,OUT,502,160,0
+D,248102,OUT,595,160,0
+D,248302,OUT,684,115,0
+D,248503,OUT,738,100,0
+D,248554,SETTLE,751,0,0
+D,248754,SETTLE,754,0,0
+D,248854,RETRACT,754,-5,-120
+D,249056,RETRACT,732,-105,-120
+D,249256,RETRACT,655,-160,-120
+D,249457,RETRACT,563,-160,-120
+D,249658,RETRACT,471,-160,-120
+D,249858,RETRACT,377,-160,120
+D,250059,RETRACT,281,-160,120
+D,250260,RETRACT,188,-160,120
+D,250461,RETRACT,99,-120,120
+D,250662,RETRACT,42,-100,120
+D,250712,CLOSE,30,0,120
+D,250912,CLOSE,27,0,120
+D,251114,CLOSE,27,0,120
+D,251134,DONE,27,0,0
+# PLACED in 4.5 s: jaws opened at 754 pulses, arm back in at 27
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 19.0 s: DONE, axle at x = 50.9
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,18.9*1F
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2450
+$ACK,2450*66
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=258761 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,258797,DRIVE,0.0,0.0,W,W,110,110
+J,258897,DRIVE,1.6,0.7,W,W,108,111
+J,258997,DRIVE,3.7,0.1,W,W,109,110
+J,259097,DRIVE,5.8,-0.7,W,W,111,108
+J,259198,DRIVE,7.8,-0.6,W,W,111,108
+J,259298,DRIVE,9.8,0.5,W,W,108,111
+J,259398,DRIVE,11.8,0.5,W,W,108,111
+J,259501,DRIVE,13.9,0.0,W,W,109,110
+J,259602,DRIVE,15.9,-0.5,W,W,111,108
+J,259667,AXLE,17.3,-0.2,B,B,110,109
+J,259767,AXLE,19.3,0.5,W,W,108,111
+J,259868,AXLE,21.3,0.4,W,W,108,111
+J,259968,AXLE,23.3,-0.2,W,W,110,109
+J,260069,AXLE,25.3,0.2,W,W,109,110
+J,260169,AXLE,27.2,-0.4,W,W,111,108
+J,260270,AXLE,29.1,-0.7,W,W,0,0
+J,260370,AXLE,29.3,-0.6,W,W,0,0
+J,260470,AXLE,29.3,-0.7,W,W,0,0
+J,260510,SPIN,29.3,-0.6,W,W,62,-62
+J,260611,SPIN,29.3,3.2,W,W,62,-62
+J,260711,SPIN,29.3,11.7,W,W,62,-62
+J,260812,SPIN,29.3,19.6,W,W,62,-62
+J,260912,SPIN,29.4,27.8,W,B,62,-62
+J,261012,SPIN,29.4,35.8,W,W,62,-62
+J,261113,SPIN,29.4,44.0,W,W,62,-62
+J,261213,SPIN,29.4,52.5,W,W,62,-62
+J,261314,SPIN,29.4,61.1,W,W,62,-62
+J,261414,SPIN,29.5,69.5,W,W,62,-62
+J,261514,SPIN,29.5,78.1,W,W,62,-62
+J,261549,SETTLE,29.5,81.6,W,B,0,0
+J,261650,SETTLE,29.5,85.7,W,W,0,0
+J,261750,SETTLE,29.5,85.9,W,W,52,-52
+J,261851,SETTLE,29.5,90.4,W,W,0,0
+J,261941,DONE,29.5,90.7,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,261941,29.3,0.0,-128.4
+L,261941,WHITE,W,W,110,130,-128.4
+# AUTO 3.2 s: SEEK the cube, axle at x = 31.2
+$EVT,STEP,SEEK*4D
+U,261992,34.3,0.8,-128.3
+U,262042,33.5,1.9,-127.4
+L,262042,WHITE,W,W,109,131,-127.4
+L,262072,EDGE,B,W,129,111,-126.5
+U,262092,33.5,3.1,-125.8
+U,262142,33.6,4.2,-125.2
+L,262173,EDGE,B,W,129,111,-125.7
+U,262193,12.9,5.3,-126.2
+U,262243,12.6,6.4,-127.4
+# something at 12.6 cm: measuring its width while driving past
+L,262243,WHITE,W,W,109,131,-127.4
+U,262295,33.8,7.6,-127.9
+U,262345,12.9,8.7,-127.2
+L,262345,WHITE,W,W,108,132,-127.2
+U,262395,35.4,9.9,-126.1
+L,262405,EDGE,B,W,128,112,-125.9
+U,262445,12.8,10.9,-125.2
+U,262497,36.5,12.1,-125.4
+L,262508,EDGE,B,W,128,112,-125.6
+U,262548,35.0,13.2,-126.1
+U,262599,34.3,14.3,-126.5
+O,262599,CUBE,5.6,5.6,12.8,5.3,10.9,4,0
+# CUBE: seen 5.6 cm wide (4 readings), core 5.6 cm, at 12.8 cm (a cube's core there: at most 11.1 cm)$EVT,OBJ,CUBE,5.6,12.8,4,55.6*05
+ -> its middle is now 6.2 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,658,293,365,0,0,0,-269,-271,1.9
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 0.7 s: edge 55 %, white 44 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 1.8 PWM towards the eye on the line
+# ultrasonic: 14 pings, echoes 14, sent while still busy 0
+$EVT,SCAN,14,14,12.6*43
+# side search: cube heard at x = 11.6, 12.8 cm away. Arm out to 547 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 3.8 s: PICK, axle at x = 46.4
+$EVT,STEP,PICK*44
+C,262990,4504,7736,5117,822,5.48,9.41,6.23,BACKGROUND,BLUE,0.396,0.445,644,0.00,95,878,56
+C,263156,4489,7722,5105,820,5.47,9.42,6.23,BACKGROUND,BLUE,0.198,0.223,321,1.00,171,878,58
+# colour: background (LED light back with nothing in front) R,G,B,C = 4383,7581,5011,804 - each reading = part of it + a cube colour
+C,263321,4276,7439,4916,788,5.43,9.44,6.24,BACKGROUND,BLUE,0.002,0.002,3,0.98,249,846,58
+C,263484,4256,7416,4903,784,5.43,9.46,6.25,NONE,BLUE,0.002,0.003,4,0.97,318,846,62
+C,263650,3790,6607,4405,657,5.77,10.06,6.70,NONE,BLUE,0.013,0.015,10,0.86,391,719,62
+C,263816,3789,6635,4415,661,5.73,10.04,6.68,NONE,BLUE,0.013,0.014,10,0.86,464,719,58
+C,263981,5278,7355,4845,852,6.19,8.63,5.69,NONE,RED,0.003,0.077,90,0.94,515,910,58
+C,264145,5244,7324,4828,843,6.22,8.69,5.73,NONE,RED,0.002,0.076,88,0.94,551,910,67
+C,264310,5168,7259,4785,834,6.20,8.70,5.74,NONE,RED,0.002,0.074,85,0.93,551,901,67
+C,264476,5161,7248,4779,835,6.18,8.68,5.72,NONE,RED,0.003,0.074,85,0.93,551,901,66
+# side search: slowly back
+C,264641,5152,7265,4789,836,6.16,8.69,5.73,NONE,RED,0.003,0.073,83,0.93,551,902,66
+C,264805,5146,7260,4786,835,6.16,8.69,5.73,NONE,RED,0.002,0.073,83,0.93,551,902,67
+C,264968,8455,5740,3727,887,9.53,6.47,4.20,RED,RED,0.015,0.352,447,0.60,551,954,67
+C,265133,8580,5896,3821,903,9.50,6.53,4.23,RED,RED,0.015,0.347,451,0.62,551,954,51
+# side search: cube's middle is 1.6 cm AFTER where the ultrasonic heard it (2 readings, strongest 451), 2.4 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 1.6 cm ahead; look 1 peak after 2.4*00
+# cube stop #7 finished, the robot -0.5 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#7: +1.0" (or -)
+$EVT,RES_SEEN,M*0C
+# pick: RED cube confirmed at 551 pulses: going on to 1050
+$EVT,PICK,SURE,M,551*3B
+P,265178,EXTRA,551,160,0
+A,265248,SETTLE,20.03,21.25,1.21,0
+A,265299,MOVE,20.03,21.25,1.21,60
+P,265379,EXTRA,567,160,0
+A,265399,MOVE,20.78,21.25,0.47,60
+A,265419,SETTLE,21.03,21.25,0.22,0
+A,265520,SETTLE,21.16,21.25,0.08,0
+P,265580,EXTRA,643,160,0
+A,265590,DONE,21.16,21.25,0.08,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 442 ms, learned roll-on 0.22 cm, last PWM 60)
+P,265781,EXTRA,734,160,0
+P,265982,EXTRA,825,160,0
+P,266182,EXTRA,916,160,0
+P,266383,EXTRA,999,100,0
+# pick: closing the jaws at 1052 pulses
+$EVT,PICK,CLOSE,M,1052*4B
+P,266584,CLOSE,1052,0,120
+P,266784,CLOSE,1054,0,120
+P,266986,CLOSE,1054,0,120
+P,267186,CLOSE,1054,0,120
+P,267387,CLOSE,1054,0,120
+P,267588,CLOSE,1054,0,120
+P,267788,CLOSE,1054,0,120
+P,267990,CLOSE,1054,0,120
+P,268190,CLOSE,1054,0,120
+P,268391,CLOSE,1054,0,120
+# pick: jaws closed, arm IN
+P,268592,RETRACT,1054,-160,0
+P,268792,RETRACT,1032,-160,0
+P,268993,RETRACT,952,-160,0
+P,269194,RETRACT,854,-160,0
+P,269395,RETRACT,759,-160,0
+P,269596,RETRACT,667,-160,0
+P,269796,RETRACT,574,-160,0
+P,269997,RETRACT,480,-160,0
+P,270198,RETRACT,384,-160,0
+P,270399,RETRACT,286,-160,0
+P,270600,RETRACT,191,-160,0
+P,270800,RETRACT,99,-100,0
+P,271001,RETRACT,41,-100,0
+P,271051,DONE,28,0,0
+# PICKED a RED cube in 5.9 s: seen at 551 pulses out, jaws closed at 1052, arm back in (28 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,M*44
+$EVT,TARGET,HABITAT*15
+# AUTO 12.3 s: TURN 180, axle at x = 52.4
+$EVT,STEP,TURN*48
+T,271305,SPIN,0.0,W,W,-90,90
+T,271370,SPIN,2.2,B,W,-90,90
+T,271400,SPIN,5.6,W,W,-90,90
+T,271420,SPIN,8.1,W,B,-90,90
+T,271446,SPIN,10.8,W,W,-90,90
+T,271546,SPIN,24.7,W,W,-90,90
+T,271646,SPIN,38.2,W,W,-90,90
+T,271749,SPIN,52.7,W,W,-90,90
+T,271804,SPIN,59.1,B,W,-90,90
+T,271845,SPIN,64.1,B,B,-90,90
+T,271860,SPIN,66.6,W,B,-90,90
+T,271900,SPIN,71.7,W,W,-90,90
+T,271915,SPIN,73.0,B,W,-90,90
+T,271940,SPIN,76.9,W,W,-90,90
+T,271960,SPIN,79.6,W,B,-90,90
+T,271985,SPIN,82.2,W,W,-90,90
+T,272086,SPIN,95.7,W,W,-90,90
+T,272186,SPIN,109.1,W,W,-90,90
+T,272286,SPIN,122.3,W,W,-90,90
+T,272387,SPIN,135.6,W,W,-52,52
+T,272487,SPIN,145.0,W,W,-52,52
+T,272588,SPIN,151.3,W,W,-52,52
+T,272688,SPIN,158.4,W,W,-52,52
+T,272788,SPIN,165.4,W,W,-52,52
+T,272889,SPIN,172.9,W,W,-52,52
+T,272914,SPIN,175.1,B,W,-52,52
+T,272919,VERIFY,175.1,B,W,0,0
+T,272959,VERIFY,177.7,W,W,0,0
+T,273060,VERIFY,178.3,W,W,0,0
+T,273160,VERIFY,178.3,W,W,0,0
+T,273170,ALIGNED,178.3,W,W,0,0
+# measured turn deg 178.3
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 14.4 s: RETURN to Habitat, axle at x = 52.4
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,273182,WHITE_AFTER_CROSS,W,W,170,70,50.4
+R,STOPPED,LEFT_EYE_ON_LINE,58,0,0,0,0,58,-15,-8,-0.8
+# line following ended: near Habitat
+# followed 0.1 s: edge 0 %, white 0 %, both black 0 %, crossed 0 %, white after crossing 100 %
+# learned bias at the end: -0.6 PWM towards the eye on the line
+# AUTO 14.5 s: ZONE, last cm, axle at x = 51.5
+$EVT,STEP,ZONE*4B
+A,273228,SETTLE,0.00,0.75,0.75,0
+A,273333,SETTLE,0.06,0.75,0.70,0
+A,273433,MOVE,0.03,0.75,0.73,60
+A,273504,SETTLE,0.52,0.75,0.23,0
+A,273604,SETTLE,0.61,0.75,0.15,0
+A,273674,DONE,0.61,0.75,0.15,0
+# Habitat DONE: jaws 0.1 cm short of Habitat's middle (encoders) (1 moves in 446 ms, learned roll-on 0.19 cm, last PWM 60)
+# place: arm OUT from 26 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 14.9 s: PLACE, axle at x = 50.9
+$EVT,STEP,PLACE*0E
+D,273705,OUT,26,5,0
+D,273905,OUT,47,105,0
+D,274106,OUT,126,160,0
+D,274306,OUT,219,160,0
+D,274507,OUT,314,160,0
+D,274708,OUT,408,160,0
+D,274909,OUT,501,160,0
+D,275110,OUT,594,160,0
+D,275310,OUT,683,115,0
+D,275511,OUT,736,100,0
+D,275562,SETTLE,750,0,0
+D,275762,SETTLE,752,0,0
+D,275862,RETRACT,752,-5,-120
+D,276064,RETRACT,729,-105,-120
+D,276264,RETRACT,653,-160,-120
+D,276465,RETRACT,561,-160,-120
+D,276666,RETRACT,470,-160,-120
+D,276866,RETRACT,378,-160,120
+D,277067,RETRACT,282,-160,120
+D,277268,RETRACT,189,-160,120
+D,277469,RETRACT,100,-120,120
+D,277670,RETRACT,43,-100,120
+D,277730,CLOSE,28,0,120
+D,277931,CLOSE,26,0,120
+D,278132,CLOSE,26,0,120
+D,278142,DONE,26,0,0
+# PLACED in 4.5 s: jaws opened at 752 pulses, arm back in at 26
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 19.4 s: DONE, axle at x = 50.9
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,19.3*14
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2511
+$ACK,2511*62
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=288760 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,288796,DRIVE,0.0,0.0,W,W,110,110
+J,288896,DRIVE,1.6,-0.0,W,W,110,109
+J,288998,DRIVE,3.8,-0.8,W,W,112,107
+J,289099,DRIVE,5.8,-0.7,W,W,112,107
+J,289200,DRIVE,7.8,-0.4,W,W,111,108
+J,289300,DRIVE,9.8,-0.6,W,W,111,108
+J,289401,DRIVE,11.8,-1.7,W,W,115,104
+J,289501,DRIVE,13.7,-3.4,W,W,120,99
+J,289601,DRIVE,15.7,-2.4,W,W,117,102
+J,289657,AXLE,16.8,-1.9,B,B,115,104
+J,289757,AXLE,18.7,-1.8,W,W,115,104
+J,289858,AXLE,20.7,-2.0,W,W,115,104
+J,289958,AXLE,22.6,-2.1,W,W,116,103
+J,290058,AXLE,24.3,-2.5,W,W,117,102
+J,290159,AXLE,25.9,-3.0,W,W,118,101
+J,290259,AXLE,27.7,-2.1,B,B,116,103
+J,290360,AXLE,28.9,-1.6,W,W,0,0
+J,290460,AXLE,28.9,-1.5,W,W,0,0
+J,290560,SPIN,28.9,-1.4,W,W,62,-62
+J,290661,SPIN,29.0,3.1,W,W,62,-62
+J,290761,SPIN,29.1,11.5,W,W,62,-62
+J,290862,SPIN,29.2,20.4,W,W,62,-62
+J,290962,SPIN,29.3,29.0,W,B,62,-62
+J,291062,SPIN,29.3,37.6,W,W,62,-62
+J,291163,SPIN,29.3,46.1,W,W,62,-62
+J,291263,SPIN,29.3,54.5,W,W,62,-62
+J,291364,SPIN,29.3,62.8,W,W,62,-62
+J,291464,SPIN,29.2,70.8,W,W,62,-62
+J,291564,SPIN,29.2,78.7,W,W,62,-62
+J,291604,SETTLE,29.2,81.9,W,B,0,0
+J,291705,SETTLE,29.1,85.6,W,W,0,0
+J,291805,SETTLE,29.1,85.7,W,W,52,-52
+J,291906,SETTLE,29.2,88.9,B,W,0,0
+J,292006,SETTLE,29.2,88.6,B,W,0,0
+J,292011,DONE,29.2,88.6,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,292011,30.2,0.0,-128.9
+L,292011,EDGE,B,W,130,110,-128.9
+# AUTO 3.3 s: SEEK the cube, axle at x = 31.2
+$EVT,STEP,SEEK*4D
+U,292061,33.7,0.8,-129.2
+U,292111,33.5,1.8,-128.0
+L,292111,EDGE,B,W,130,110,-128.0
+L,292151,WHITE,W,W,110,130,-126.5
+U,292161,33.1,3.0,-126.2
+U,292213,32.6,4.2,-125.3
+L,292254,WHITE,W,W,109,131,-124.5
+U,292264,32.3,5.4,-124.3
+L,292284,CROSSED,W,B,170,70,-124.0
+U,292315,32.1,6.5,-123.8
+U,292365,32.8,7.8,-125.8
+L,292370,WHITE_AFTER_CROSS,W,W,170,70,-125.8
+L,292405,EDGE,B,W,130,110,-129.5
+U,292415,33.9,8.9,-130.5
+L,292430,WHITE,W,W,110,130,-131.4
+U,292465,35.0,10.1,-134.2
+U,292515,34.6,11.2,-134.1
+L,292530,WHITE,W,W,109,131,-133.9
+U,292566,34.8,12.4,-133.2
+U,292618,34.7,13.7,-132.5
+L,292634,WHITE,W,W,93,147,-132.2
+U,292669,18.7,14.9,-131.8
+U,292720,18.1,16.1,-130.5
+# something at 18.1 cm: measuring its width while driving past
+L,292737,WHITE,W,W,92,148,-129.8
+U,292772,17.0,17.3,-128.7
+L,292794,EDGE,B,W,131,109,-127.9
+U,292824,15.9,18.5,-126.7
+U,292874,14.4,19.6,-126.4
+L,292894,EDGE,B,W,123,117,-126.7
+U,292924,14.7,20.8,-127.3
+U,292975,14.5,21.9,-128.1
+L,292995,EDGE,B,W,123,117,-128.3
+U,293025,16.1,23.1,-128.4
+U,293075,16.1,24.2,-128.6
+L,293096,EDGE,B,W,124,116,-128.7
+U,293127,18.4,25.3,-129.0
+L,293127,WHITE,W,W,108,132,-129.0
+U,293179,33.7,26.5,-129.3
+U,293231,33.5,27.7,-128.6
+L,293231,WHITE,W,W,107,133,-128.6
+L,293271,EDGE,B,W,130,110,-127.8
+U,293281,33.6,28.8,-127.6
+O,293281,CUBE,10.5,6.9,14.5,14.9,25.3,10,0
+# CUBE: seen 10.5 cm wide (10 readings), core 6.9 cm, at 14.5 cm (a cube's core there: at most 11.3 cm)$EVT,OBJ,CUBE,10.5,14.5,10,68.8*0C
+ -> its middle is now 7.4 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1270,641,508,0,86,35,-539,-524,1.3
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.3 s: edge 40 %, white 50 %, both black 0 %, crossed 6 %, white after crossing 2 %
+# learned bias at the end: 3.7 PWM towards the eye on the line
+# ultrasonic: 26 pings, echoes 26, sent while still busy 0
+$EVT,SCAN,26,26,14.4*47
+# side search: cube heard at x = 24.8, 14.5 cm away. Arm out to 714 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.5 s: PICK, axle at x = 60.8
+$EVT,STEP,PICK*44
+C,293672,4595,7875,5205,829,5.54,9.50,6.28,BACKGROUND,BLUE,0.397,0.445,655,0.00,93,882,53
+C,293923,4589,7862,5197,829,5.54,9.48,6.27,BACKGROUND,BLUE,0.397,0.445,654,0.00,207,882,53
+C,294086,4636,8013,5291,841,5.51,9.53,6.29,BACKGROUND,BLUE,0.396,0.446,666,0.00,282,894,53
+C,294250,4626,8011,5289,840,5.51,9.54,6.30,BACKGROUND,BLUE,0.198,0.223,333,1.00,358,894,54
+# colour: background (LED light back with nothing in front) R,G,B,C = 4622,8035,5307,843 - each reading = part of it + a cube colour
+C,294415,4618,8058,5325,846,5.46,9.52,6.29,BACKGROUND,BLUE,0.001,0.002,2,1.00,437,900,54
+C,294576,4605,8051,5320,843,5.46,9.55,6.31,NONE,BLUE,0.002,0.003,3,1.00,502,900,57
+C,294742,4473,7930,5296,830,5.39,9.55,6.38,NONE,BLUE,0.004,0.011,19,0.96,572,887,57
+C,294907,4471,7921,5289,832,5.37,9.52,6.36,NONE,BLUE,0.004,0.011,18,0.96,643,887,55
+C,295073,4476,7887,5222,824,5.43,9.57,6.34,NONE,BLUE,0.004,0.006,9,0.97,690,879,55
+C,295238,4423,7838,5192,811,5.45,9.66,6.40,NONE,BLUE,0.006,0.009,12,0.96,718,879,68
+# side search: slowly back
+C,295402,4298,7674,5081,796,5.40,9.64,6.38,NONE,BLUE,0.008,0.012,15,0.93,718,864,68
+C,295567,4340,7713,5108,804,5.40,9.59,6.35,NONE,BLUE,0.006,0.010,13,0.94,718,864,60
+C,295731,4350,7767,5175,806,5.40,9.64,6.42,NONE,BLUE,0.007,0.013,20,0.94,718,866,60
+C,295894,4374,7793,5191,809,5.41,9.63,6.42,NONE,BLUE,0.006,0.012,19,0.94,718,866,57
+C,296059,4230,7610,5243,795,5.32,9.57,6.59,NONE,BLUE,0.004,0.028,49,0.89,718,852,57
+C,296225,4259,7644,5259,802,5.31,9.53,6.56,NONE,BLUE,0.003,0.027,47,0.90,718,852,50
+C,296391,4127,7547,5277,783,5.27,9.64,6.74,NONE,BLUE,0.006,0.039,68,0.86,718,833,50
+C,296556,4111,7524,5267,780,5.27,9.65,6.75,NONE,BLUE,0.007,0.040,69,0.85,718,833,53
+C,296719,4295,7711,5164,797,5.39,9.68,6.48,NONE,BLUE,0.008,0.017,27,0.92,718,850,53
+C,296883,4243,7654,5126,786,5.40,9.74,6.52,NONE,BLUE,0.010,0.019,29,0.91,718,850,64
+C,297046,4375,7803,5162,811,5.39,9.62,6.36,NONE,BLUE,0.008,0.011,15,0.95,718,875,64
+# side search: nothing seen, so nearly straight: arm closer, slowly forward
+C,297211,4370,7794,5159,810,5.40,9.62,6.37,NONE,BLUE,0.008,0.011,15,0.95,718,875,65
+C,297374,4371,7783,5146,807,5.42,9.64,6.38,NONE,BLUE,0.007,0.010,13,0.95,729,872,65
+C,297537,4369,7780,5146,807,5.41,9.64,6.38,NONE,BLUE,0.007,0.011,14,0.95,769,872,65
+C,297701,4309,7659,5067,797,5.41,9.61,6.36,NONE,BLUE,0.007,0.010,13,0.93,811,862,65
+C,297864,4321,7675,5075,799,5.41,9.61,6.35,NONE,BLUE,0.007,0.009,12,0.94,814,862,63
+C,298029,4284,7649,5059,792,5.41,9.66,6.39,NONE,BLUE,0.008,0.012,15,0.93,814,855,63
+C,298192,4287,7660,5065,793,5.41,9.66,6.39,NONE,BLUE,0.008,0.012,15,0.93,814,855,62
+C,298358,4245,7601,5099,790,5.37,9.62,6.45,NONE,BLUE,0.007,0.017,26,0.91,814,852,62
+C,298524,4272,7627,5112,795,5.37,9.59,6.43,NONE,BLUE,0.006,0.015,24,0.92,814,852,57
+C,298690,3872,7268,5460,768,5.04,9.46,7.11,BLUE,BLUE,0.001,0.077,132,0.76,814,825,57
+C,298855,3925,7320,5487,777,5.05,9.42,7.06,BLUE,BLUE,0.000,0.074,128,0.77,814,825,48
+C,299018,3600,7467,6599,789,4.56,9.46,8.36,BLUE,BLUE,0.005,0.174,322,0.57,814,837,48
+C,299181,3561,7420,6573,784,4.54,9.46,8.38,BLUE,BLUE,0.005,0.176,324,0.56,814,837,53
+# side search: cube's middle is 0.3 cm AFTER where the ultrasonic heard it (4 readings, strongest 324), 8.4 cm after the start of look 2. Going there, then the pick
+$EVT,WHY,cube 0.3 cm ahead; look 2 peak after 8.4*0D
+# cube stop #8 finished, the robot 0.6 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#8: +1.0" (or -)
+$EVT,RES_SEEN,W*16
+# pick: BLUE cube confirmed at 814 pulses: going on to 1217
+$EVT,PICK,SURE,W,814*2D
+P,299226,EXTRA,814,160,0
+A,299296,SETTLE,34.34,33.13,-1.21,0
+A,299347,MOVE,34.34,33.13,-1.21,-60
+P,299427,EXTRA,828,160,0
+A,299447,MOVE,33.60,33.13,-0.47,-60
+A,299467,SETTLE,33.41,33.13,-0.28,0
+A,299568,SETTLE,33.27,33.13,-0.14,0
+P,299628,EXTRA,903,160,0
+A,299638,DONE,33.27,33.13,-0.14,0
+# line-up DONE: jaws 0.1 cm AHEAD of the cube's middle (encoders) (1 moves in 442 ms, learned roll-on 0.22 cm, last PWM 60)
+P,299829,EXTRA,995,160,0
+P,300030,EXTRA,1087,160,0
+P,300230,EXTRA,1166,100,0
+# pick: closing the jaws at 1217 pulses
+$EVT,PICK,CLOSE,W,1218*5D
+P,300431,CLOSE,1217,0,120
+P,300632,CLOSE,1220,0,120
+P,300832,CLOSE,1220,0,120
+P,301034,CLOSE,1220,0,120
+P,301234,CLOSE,1220,0,120
+P,301435,CLOSE,1220,0,120
+P,301636,CLOSE,1220,0,120
+P,301836,CLOSE,1220,0,120
+P,302038,CLOSE,1220,0,120
+P,302238,CLOSE,1220,0,120
+# pick: jaws closed, arm IN
+P,302439,RETRACT,1220,-160,0
+P,302640,RETRACT,1197,-160,0
+P,302840,RETRACT,1120,-160,0
+P,303041,RETRACT,1026,-160,0
+P,303242,RETRACT,928,-160,0
+P,303443,RETRACT,832,-160,0
+P,303644,RETRACT,738,-160,0
+P,303844,RETRACT,646,-160,0
+P,304045,RETRACT,552,-160,0
+P,304246,RETRACT,459,-160,0
+P,304447,RETRACT,363,-160,0
+P,304648,RETRACT,269,-160,0
+P,304848,RETRACT,175,-160,0
+P,305049,RETRACT,88,-100,0
+P,305250,RETRACT,33,-100,0
+P,305270,DONE,28,0,0
+# PICKED a BLUE cube in 6.1 s: seen at 814 pulses out, jaws closed at 1217, arm back in (28 pulses from its inner end)
+# g follows the line
+$EVT,RES_TAKEN,W*5E
+$EVT,TARGET,HABITAT*15
+# AUTO 16.5 s: TURN 180, axle at x = 64.5
+$EVT,STEP,TURN*48
+T,305524,SPIN,0.0,B,W,-90,90
+T,305574,SPIN,1.1,W,W,-90,90
+T,305604,SPIN,3.9,W,B,-90,90
+T,305629,SPIN,6.2,W,W,-90,90
+T,305730,SPIN,19.4,W,W,-90,90
+T,305830,SPIN,34.1,W,W,-90,90
+T,305930,SPIN,49.1,W,W,-90,90
+T,305955,SPIN,53.5,B,W,-90,90
+T,305995,SPIN,59.3,B,B,-90,90
+T,306006,SPIN,60.8,W,B,-90,90
+T,306041,SPIN,65.0,W,W,-90,90
+T,306141,SPIN,79.5,W,W,-90,90
+T,306242,SPIN,93.9,W,W,-90,90
+T,306342,SPIN,108.2,W,W,-90,90
+T,306372,SPIN,112.5,B,W,-90,90
+T,306417,SPIN,119.5,W,B,-90,90
+T,306462,SPIN,125.1,W,W,-90,90
+T,306563,SPIN,139.2,W,W,-52,52
+T,306663,SPIN,146.6,W,W,-52,52
+T,306764,SPIN,153.3,W,W,-52,52
+T,306864,SPIN,160.6,W,W,-52,52
+T,306964,SPIN,168.2,W,W,-52,52
+T,307009,SPIN,171.8,B,W,-52,52
+T,307014,VERIFY,171.8,B,W,0,0
+T,307060,VERIFY,174.6,W,W,0,0
+T,307160,VERIFY,174.9,W,W,0,0
+T,307261,VERIFY,174.9,W,W,0,0
+T,307266,ALIGNED,174.9,W,W,0,0
+# measured turn deg 174.9
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 18.5 s: RETURN to Habitat, axle at x = 64.5
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,307278,WHITE_AFTER_CROSS,W,W,170,70,46.9
+L,307340,EDGE,B,W,131,109,45.8
+L,307386,WHITE,W,W,111,129,43.0
+L,307486,WHITE,W,W,110,130,42.8
+L,307587,WHITE,W,W,94,146,45.2
+L,307617,EDGE,B,W,129,111,45.7
+L,307717,EDGE,B,W,129,111,46.6
+L,307787,WHITE,W,W,109,131,45.2
+R,STOPPED,LEFT_EYE_ON_LINE,588,298,216,0,0,74,-238,-228,-2.3
+# line following ended: near Habitat
+# followed 0.6 s: edge 36 %, white 50 %, both black 0 %, crossed 0 %, white after crossing 12 %
+# learned bias at the end: 1.7 PWM towards the eye on the line
+# AUTO 19.1 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,307854,SETTLE,0.03,0.67,0.64,0
+A,307959,SETTLE,0.14,0.67,0.53,0
+A,308049,MOVE,0.14,0.67,0.53,60
+A,308089,SETTLE,0.39,0.67,0.29,0
+A,308189,SETTLE,0.50,0.67,0.18,0
+A,308289,SETTLE,0.50,0.67,0.18,0
+A,308299,DONE,0.50,0.67,0.18,0
+# Habitat DONE: jaws 0.2 cm short of Habitat's middle (encoders) (1 moves in 445 ms, learned roll-on 0.21 cm, last PWM 60)
+# place: arm OUT from 25 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 19.5 s: PLACE, axle at x = 50.9
+$EVT,STEP,PLACE*0E
+D,308331,OUT,25,5,0
+D,308533,OUT,47,105,0
+D,308734,OUT,126,160,0
+D,308934,OUT,219,160,0
+D,309135,OUT,313,160,0
+D,309336,OUT,408,160,0
+D,309536,OUT,500,160,0
+D,309738,OUT,593,160,0
+D,309938,OUT,682,120,0
+D,310139,OUT,737,100,0
+D,310189,SETTLE,750,0,0
+D,310390,SETTLE,752,0,0
+D,310490,RETRACT,752,-5,-120
+D,310691,RETRACT,729,-105,-120
+D,310892,RETRACT,654,-160,-120
+D,311093,RETRACT,562,-160,-120
+D,311294,RETRACT,470,-160,-120
+D,311494,RETRACT,377,-160,120
+D,311695,RETRACT,281,-160,120
+D,311896,RETRACT,188,-160,120
+D,312096,RETRACT,100,-120,120
+D,312298,RETRACT,42,-100,120
+D,312348,CLOSE,30,0,120
+D,312548,CLOSE,28,0,120
+D,312749,CLOSE,28,0,120
+D,312769,DONE,28,0,0
+# PLACED in 4.5 s: jaws opened at 752 pulses, arm back in at 28
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 24.0 s: DONE, axle at x = 50.9
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,24.0*19
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2580
+$ACK,2580*6A
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=322798 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,322834,DRIVE,0.0,0.0,W,W,110,110
+J,322934,DRIVE,1.6,-0.3,W,W,110,109
+J,323036,DRIVE,3.8,-0.6,W,W,111,108
+J,323137,DRIVE,5.8,-0.9,W,W,112,107
+J,323238,DRIVE,7.9,-0.8,W,W,112,107
+J,323339,DRIVE,9.9,-0.7,W,W,112,107
+J,323439,DRIVE,11.9,-0.5,W,W,111,108
+J,323539,DRIVE,14.0,-0.6,W,W,111,108
+J,323639,DRIVE,16.0,-0.6,W,W,111,108
+J,323740,DRIVE,18.0,-0.3,W,W,111,108
+J,323841,DRIVE,20.0,-0.3,W,W,110,109
+J,323941,DRIVE,22.0,-0.4,W,W,111,108
+J,324041,DRIVE,24.0,-0.2,W,W,110,109
+J,324046,FAILED,24.1,-0.2,W,W,0,0
+# start move FAILED: no line found
+# AUTO 1.2 s: FAILED, axle at x = 55.4
+$EVT,STEP,FAILED*56
+# AUTO-TEST FAILED: did not join the line
+$EVT,AUTOTEST_FAILED,did not join the line*6B
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2592
+$ACK,2592*69
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=328174 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,328209,DRIVE,0.0,0.0,W,W,110,110
+J,328311,DRIVE,1.7,0.1,W,W,109,110
+J,328413,DRIVE,3.7,-0.0,W,W,110,109
+J,328513,DRIVE,5.7,-0.1,W,W,110,109
+J,328614,DRIVE,7.7,-0.2,W,W,110,109
+J,328715,DRIVE,9.7,-0.1,W,W,110,109
+J,328815,DRIVE,11.8,0.0,W,W,109,110
+J,328915,DRIVE,13.7,-0.1,W,W,110,109
+J,328980,AXLE,15.0,-0.1,B,B,110,109
+J,329081,AXLE,17.0,-0.1,W,W,110,109
+J,329181,AXLE,18.9,-0.0,W,W,110,109
+J,329282,AXLE,20.9,0.1,W,W,109,110
+J,329382,AXLE,22.8,-0.0,W,W,110,109
+J,329482,AXLE,24.7,0.0,W,W,109,110
+J,329583,AXLE,26.7,-0.2,W,W,0,0
+J,329683,AXLE,27.1,0.0,W,W,0,0
+J,329784,AXLE,27.1,0.4,W,W,0,0
+J,329834,SPIN,27.1,0.4,W,W,62,-62
+J,329934,SPIN,27.1,4.2,W,W,62,-62
+J,330034,SPIN,27.1,13.0,W,W,62,-62
+J,330135,SPIN,27.1,21.3,W,W,62,-62
+J,330235,SPIN,27.1,29.8,B,W,62,-62
+J,330336,SPIN,27.2,38.1,W,W,62,-62
+J,330436,SPIN,27.2,46.3,W,W,62,-62
+J,330536,SPIN,27.2,54.4,W,W,62,-62
+J,330637,SPIN,27.3,62.7,W,W,62,-62
+J,330737,SPIN,27.3,70.8,W,W,62,-62
+J,330838,SPIN,27.4,79.1,W,W,62,-62
+J,330868,SETTLE,27.4,81.7,W,B,0,0
+J,330968,SETTLE,27.4,85.8,W,W,0,0
+J,331068,SETTLE,27.4,85.8,W,W,52,-52
+J,331169,SETTLE,27.5,90.5,W,W,0,0
+J,331244,DONE,27.5,90.2,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,331244,31.3,0.0,-135.4
+L,331244,WHITE,W,W,110,130,-135.4
+# AUTO 3.1 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,331294,34.7,0.7,-135.0
+L,331339,EDGE,B,W,129,111,-133.9
+U,331344,34.1,1.8,-133.7
+U,331395,33.9,2.9,-132.7
+L,331440,EDGE,B,W,129,111,-133.0
+U,331445,33.8,4.1,-133.1
+U,331495,34.1,5.2,-134.1
+L,331510,WHITE,W,W,110,130,-134.3
+U,331545,34.3,6.3,-134.9
+U,331595,34.4,7.5,-134.5
+L,331612,WHITE,W,W,109,131,-134.1
+U,331648,33.8,8.6,-133.4
+L,331659,EDGE,B,W,128,112,-133.1
+U,331699,33.5,9.7,-132.2
+U,331751,33.6,10.9,-132.4
+L,331762,EDGE,B,W,128,112,-132.6
+U,331803,33.8,12.1,-133.2
+U,331854,33.9,13.2,-133.8
+L,331864,EDGE,B,W,129,111,-133.9
+L,331869,WHITE,W,W,109,131,-133.9
+U,331904,34.3,14.3,-134.2
+U,331954,34.1,15.4,-133.7
+L,331969,WHITE,W,W,113,127,-133.5
+U,332005,33.8,16.5,-132.7
+L,332010,EDGE,B,W,126,114,-132.7
+U,332055,33.6,17.6,-132.0
+U,332105,33.5,18.7,-132.1
+L,332110,EDGE,B,W,120,120,-132.1
+U,332155,33.6,19.8,-132.5
+U,332205,33.5,20.9,-132.6
+L,332210,EDGE,B,W,122,118,-132.6
+U,332257,34.8,22.1,-132.6
+U,332308,34.6,23.1,-132.8
+L,332314,EDGE,B,W,122,118,-132.8
+U,332359,8.8,24.3,-132.8
+U,332410,9.1,25.3,-132.8
+# something at 8.8 cm: measuring its width while driving past
+L,332416,EDGE,B,W,124,116,-132.8
+U,332461,9.2,26.4,-132.9
+U,332512,10.3,27.5,-133.1
+L,332517,EDGE,B,W,121,119,-133.2
+U,332562,11.9,28.6,-133.2
+U,332613,33.7,29.7,-133.2
+L,332619,EDGE,B,W,122,118,-133.2
+U,332665,33.7,30.8,-133.4
+U,332717,33.7,31.9,-133.4
+O,332717,CUBE,4.3,4.3,9.1,24.3,28.6,5,0
+# CUBE: seen 4.3 cm wide (5 readings), core 4.3 cm, at 9.1 cm (a cube's core there: at most 10.7 cm)$EVT,OBJ,CUBE,4.3,9.1,5,73.4*35
+ -> its middle is now 6.0 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1473,385,1088,0,0,0,-590,-588,2.1
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.5 s: edge 73 %, white 26 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 0.5 PWM towards the eye on the line
+# ultrasonic: 30 pings, echoes 30, sent while still busy 0
+$EVT,SCAN,30,30,8.8*76
+# side search: cube heard at x = 29.4, 9.1 cm away. Arm out to 199 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.5 s: PICK, axle at x = 64.0
+$EVT,STEP,PICK*44
+C,333111,5132,8785,5030,897,5.72,9.79,5.61,BACKGROUND,YELLOW,0.410,0.451,860,0.00,96,955,58
+C,333276,5131,8790,5038,897,5.72,9.80,5.62,BACKGROUND,YELLOW,0.205,0.225,430,1.00,156,955,58
+# colour: background (LED light back with nothing in front) R,G,B,C = 6339,10862,4984,1038 - each reading = part of it + a cube colour
+# colour: that is NOT the plain mat (a cube or an edge under the sensor): using the mat's stored background
+C,333442,7546,12934,4930,1178,6.41,10.98,4.19,BACKGROUND,YELLOW,0.050,0.242,585,0.82,204,1236,58
+C,333603,7559,12950,4949,1181,6.40,10.97,4.19,YELLOW,YELLOW,0.049,0.242,584,0.82,206,1236,55
+C,333767,4176,6957,4267,990,4.22,7.03,4.31,NONE,YELLOW,0.066,0.072,71,0.80,206,1045,55
+C,333932,4130,6862,4187,979,4.22,7.01,4.28,NONE,YELLOW,0.066,0.074,75,0.79,206,1045,66
+C,334095,4765,8550,5639,873,5.46,9.79,6.46,NONE,BLUE,0.017,0.040,44,1.00,206,939,66
+C,334259,4709,8503,5609,865,5.44,9.83,6.48,NONE,BLUE,0.017,0.039,40,1.00,206,939,74
+C,334424,4846,8678,5722,900,5.38,9.64,6.36,NONE,BLUE,0.021,0.045,55,1.00,206,974,74
+C,334586,4844,8672,5718,900,5.38,9.64,6.35,NONE,BLUE,0.021,0.044,55,1.00,206,974,74
+# side search: slowly back
+C,334748,4823,8675,5715,897,5.38,9.67,6.37,NONE,BLUE,0.021,0.045,54,1.00,206,971,74
+C,334913,4828,8683,5720,896,5.39,9.69,6.38,NONE,BLUE,0.021,0.045,55,1.00,206,971,75
+C,335079,4162,7395,4836,815,5.11,9.07,5.93,NONE,BLUE,0.016,0.017,12,0.90,206,890,75
+C,335245,4212,7445,4872,824,5.11,9.04,5.91,NONE,BLUE,0.015,0.016,10,0.91,206,890,66
+C,335408,3618,6687,4137,673,5.38,9.94,6.15,NONE,YELLOW,0.032,0.033,13,0.79,206,739,66
+C,335574,3608,6694,4156,670,5.39,9.99,6.20,NONE,YELLOW,0.033,0.034,9,0.80,206,739,69
+C,335739,6746,12122,4825,1012,6.67,11.98,4.77,YELLOW,YELLOW,0.070,0.224,477,0.83,206,1081,69
+C,335905,6776,12176,4863,1019,6.65,11.95,4.77,YELLOW,YELLOW,0.070,0.224,476,0.84,206,1081,62
+# side search: cube's middle is 2.8 cm BEFORE where the ultrasonic heard it (2 readings, strongest 477), 6.1 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 2.8 cm behind; look 1 peak after 6.1*69
+# cube stop #9 finished, the robot 0.2 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#9: +1.0" (or -)
+$EVT,RES_SEEN,E*04
+# pick: YELLOW cube confirmed at 206 pulses: going on to 703
+$EVT,PICK,SURE,E,206*36
+P,335951,EXTRA,206,160,0
+A,336021,SETTLE,32.89,34.59,1.71,0
+A,336071,MOVE,32.89,34.59,1.71,60
+P,336151,EXTRA,223,160,0
+A,336171,MOVE,33.66,34.59,0.94,60
+A,336241,SETTLE,34.43,34.59,0.17,0
+A,336342,SETTLE,34.57,34.59,0.03,0
+P,336352,EXTRA,301,160,0
+A,336412,DONE,34.57,34.59,0.03,0
+# line-up DONE: jaws 0.0 cm short of the cube's middle (encoders) (1 moves in 491 ms, learned roll-on 0.22 cm, last PWM 60)
+P,336552,EXTRA,395,160,0
+P,336753,EXTRA,488,160,0
+P,336954,EXTRA,581,160,0
+P,337154,EXTRA,659,100,0
+# pick: closing the jaws at 703 pulses
+$EVT,PICK,CLOSE,E,703*71
+P,337325,CLOSE,703,0,120
+P,337526,CLOSE,705,0,120
+P,337727,CLOSE,705,0,120
+P,337928,CLOSE,705,0,120
+P,338128,CLOSE,705,0,120
+P,338329,CLOSE,705,0,120
+P,338530,CLOSE,705,0,120
+P,338731,CLOSE,705,0,120
+P,338932,CLOSE,705,0,120
+P,339132,CLOSE,705,0,120
+# pick: jaws closed, arm IN
+P,339333,RETRACT,705,-160,0
+P,339534,RETRACT,683,-160,0
+P,339734,RETRACT,603,-160,0
+P,339936,RETRACT,509,-160,0
+P,340136,RETRACT,415,-160,0
+P,340337,RETRACT,318,-160,0
+P,340538,RETRACT,222,-160,0
+P,340738,RETRACT,127,-100,0
+P,340939,RETRACT,57,-100,0
+P,341040,DONE,30,0,0
+# PICKED a YELLOW cube in 5.1 s: seen at 206 pulses out, jaws closed at 703, arm back in (30 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,E*4C
+$EVT,TARGET,HABITAT*15
+# AUTO 12.9 s: TURN 180, axle at x = 65.8
+$EVT,STEP,TURN*48
+T,341293,SPIN,0.0,W,W,-90,90
+T,341344,SPIN,0.7,B,W,-90,90
+T,341379,SPIN,4.4,W,W,-90,90
+T,341399,SPIN,6.8,W,B,-90,90
+T,341424,SPIN,9.4,W,W,-90,90
+T,341524,SPIN,23.0,W,W,-90,90
+T,341626,SPIN,38.1,W,W,-90,90
+T,341728,SPIN,52.3,W,W,-90,90
+T,341773,SPIN,57.8,B,W,-90,90
+T,341813,SPIN,63.2,B,B,-90,90
+T,341838,SPIN,67.2,W,B,-90,90
+T,341878,SPIN,72.6,W,W,-90,90
+T,341979,SPIN,85.9,W,W,-90,90
+T,342079,SPIN,99.3,W,W,-90,90
+T,342159,SPIN,110.0,B,W,-90,90
+T,342209,SPIN,116.8,B,B,-90,90
+T,342219,SPIN,118.1,W,B,-90,90
+T,342265,SPIN,123.6,W,W,-90,90
+T,342365,SPIN,137.2,W,W,-52,52
+T,342466,SPIN,145.9,W,W,-52,52
+T,342566,SPIN,152.1,W,W,-52,52
+T,342666,SPIN,159.2,W,W,-52,52
+T,342767,SPIN,166.6,W,W,-52,52
+T,342832,SPIN,171.7,B,W,-52,52
+T,342837,VERIFY,171.7,B,W,0,0
+T,342882,VERIFY,174.7,W,W,0,0
+T,342982,VERIFY,174.9,W,W,0,0
+T,343083,VERIFY,174.9,W,W,0,0
+T,343088,ALIGNED,174.9,W,W,0,0
+# measured turn deg 174.9
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 14.9 s: RETURN to Habitat, axle at x = 65.8
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,343100,WHITE_AFTER_CROSS,W,W,170,70,42.3
+L,343156,EDGE,B,W,131,109,41.0
+L,343201,WHITE,W,W,111,129,38.9
+L,343301,WHITE,W,W,110,130,38.3
+L,343402,WHITE,W,W,94,146,40.5
+L,343497,EDGE,B,W,128,112,42.7
+L,343597,EDGE,B,W,128,112,44.3
+L,343700,EDGE,B,W,128,112,42.6
+R,STOPPED,LEFT_EYE_ON_LINE,662,296,298,0,0,68,-257,-255,-0.3
+# line following ended: near Habitat
+# followed 0.7 s: edge 45 %, white 44 %, both black 0 %, crossed 0 %, white after crossing 10 %
+# learned bias at the end: 1.4 PWM towards the eye on the line
+# AUTO 15.6 s: ZONE, last cm, axle at x = 51.5
+$EVT,STEP,ZONE*4B
+A,343750,SETTLE,0.00,0.73,0.73,0
+A,343856,SETTLE,0.11,0.73,0.62,0
+A,343936,MOVE,0.11,0.73,0.62,60
+A,343986,SETTLE,0.44,0.73,0.29,0
+A,344086,SETTLE,0.47,0.73,0.26,0
+A,344147,DONE,0.47,0.73,0.26,0
+# Habitat DONE: jaws 0.3 cm short of Habitat's middle (encoders) (1 moves in 397 ms, learned roll-on 0.16 cm, last PWM 60)
+# place: arm OUT from 28 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 16.0 s: PLACE, axle at x = 51.0
+$EVT,STEP,PLACE*0E
+D,344179,OUT,28,5,0
+D,344380,OUT,50,105,0
+D,344581,OUT,129,160,0
+D,344782,OUT,223,160,0
+D,344982,OUT,316,160,0
+D,345184,OUT,412,160,0
+D,345384,OUT,504,160,0
+D,345585,OUT,597,160,0
+D,345786,OUT,686,115,0
+D,345986,OUT,739,100,0
+D,346037,SETTLE,752,0,0
+D,346238,SETTLE,754,0,0
+D,346338,RETRACT,754,-5,-120
+D,346539,RETRACT,732,-105,-120
+D,346740,RETRACT,655,-160,-120
+D,346940,RETRACT,563,-160,-120
+D,347141,RETRACT,471,-160,-120
+D,347342,RETRACT,379,-160,120
+D,347542,RETRACT,284,-160,120
+D,347744,RETRACT,190,-160,120
+D,347944,RETRACT,101,-125,120
+D,348145,RETRACT,44,-100,120
+D,348205,CLOSE,29,0,120
+D,348406,CLOSE,26,0,120
+D,348607,CLOSE,26,0,120
+D,348617,DONE,26,0,0
+# PLACED in 4.5 s: jaws opened at 754 pulses, arm back in at 26
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 20.4 s: DONE, axle at x = 51.0
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,20.4*19
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2654
+$ACK,2654*60
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=358606 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,358642,DRIVE,0.0,0.0,W,W,110,110
+J,358742,DRIVE,1.6,0.3,W,W,109,110
+J,358842,DRIVE,3.7,-0.2,W,W,110,109
+J,358942,DRIVE,5.6,-0.4,W,W,111,108
+J,359045,DRIVE,7.7,-0.5,W,W,111,108
+J,359146,DRIVE,9.7,-0.5,W,W,111,108
+J,359246,DRIVE,11.7,-0.5,W,W,111,108
+J,359347,DRIVE,13.7,-0.4,W,W,111,108
+J,359447,DRIVE,15.7,-0.3,W,W,110,109
+J,359482,AXLE,16.4,-0.3,B,B,110,109
+J,359582,AXLE,18.4,-0.3,W,W,110,109
+J,359683,AXLE,20.3,-0.2,W,W,110,109
+J,359783,AXLE,22.3,-0.3,W,W,110,109
+J,359884,AXLE,24.3,-0.4,W,W,111,108
+J,359984,AXLE,26.3,-0.0,W,W,110,109
+J,360084,AXLE,28.3,-0.5,W,W,0,0
+J,360185,AXLE,28.5,-0.3,W,W,0,0
+J,360285,AXLE,28.5,-0.2,W,W,0,0
+J,360331,SPIN,28.5,-0.2,W,W,62,-62
+J,360431,SPIN,28.5,3.6,W,W,62,-62
+J,360531,SPIN,28.5,11.8,W,W,62,-62
+J,360631,SPIN,28.5,19.9,W,W,62,-62
+J,360732,SPIN,28.5,27.9,W,B,62,-62
+J,360833,SPIN,28.5,36.1,W,W,62,-62
+J,360933,SPIN,28.5,44.3,W,W,62,-62
+J,361033,SPIN,28.5,52.7,W,W,62,-62
+J,361133,SPIN,28.6,61.1,W,W,62,-62
+J,361234,SPIN,28.6,69.3,W,W,62,-62
+J,361334,SPIN,28.6,77.5,W,W,62,-62
+J,361395,SETTLE,28.6,82.4,W,W,0,0
+J,361495,SETTLE,28.6,86.0,B,W,0,0
+J,361545,DONE,28.6,86.0,B,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,361545,30.3,0.0,-131.7
+L,361545,EDGE,B,W,130,110,-131.7
+# AUTO 2.9 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,361596,34.1,0.7,-131.7
+U,361646,33.5,1.8,-131.8
+L,361646,EDGE,B,W,130,110,-131.8
+U,361696,33.9,3.0,-131.6
+U,361746,33.9,4.2,-131.8
+L,361746,EDGE,B,W,131,109,-131.8
+U,361796,33.7,5.3,-132.8
+U,361846,34.3,6.5,-134.5
+L,361846,WHITE,W,W,111,129,-134.5
+U,361896,34.6,7.6,-135.3
+U,361947,34.3,8.7,-134.8
+L,361947,WHITE,W,W,110,130,-134.8
+U,361997,33.9,9.9,-133.4
+L,362022,EDGE,B,W,129,111,-132.9
+U,362047,33.5,11.0,-132.1
+U,362097,33.5,12.1,-131.5
+L,362122,EDGE,B,W,129,111,-131.5
+U,362147,33.6,13.2,-131.9
+U,362198,33.8,14.3,-133.2
+L,362215,WHITE,W,W,110,130,-133.8
+U,362250,33.9,15.4,-134.5
+U,362301,34.2,16.6,-134.5
+L,362318,WHITE,W,W,114,126,-134.3
+U,362354,34.0,17.7,-133.9
+U,362406,33.9,18.9,-133.2
+L,362422,WHITE,W,W,93,147,-133.1
+U,362457,33.6,19.9,-132.5
+L,362482,EDGE,B,W,131,109,-132.0
+U,362507,33.8,21.0,-130.9
+U,362557,34.6,22.1,-130.1
+L,362582,EDGE,B,W,126,114,-130.2
+U,362607,8.4,23.2,-130.6
+U,362657,8.7,24.4,-131.4
+# something at 8.4 cm: measuring its width while driving past
+L,362682,EDGE,B,W,124,116,-131.6
+U,362707,7.8,25.4,-131.7
+U,362757,9.1,26.5,-132.0
+L,362782,EDGE,B,W,124,116,-132.1
+U,362807,33.1,27.5,-132.3
+U,362859,33.6,28.7,-132.7
+L,362885,EDGE,B,W,124,116,-133.1
+U,362910,33.6,29.8,-133.3
+O,362910,CUBE,3.2,3.2,8.4,23.2,26.5,4,0
+# CUBE: seen 3.2 cm wide (4 readings), core 3.2 cm, at 8.4 cm (a cube's core there: at most 10.6 cm)$EVT,OBJ,CUBE,3.2,8.4,4,72.3*30
+ -> its middle is now 5.0 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1365,443,922,0,0,0,-558,-544,-1.6
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.4 s: edge 67 %, white 32 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 1.7 PWM towards the eye on the line
+# ultrasonic: 28 pings, echoes 28, sent while still busy 0
+$EVT,SCAN,28,28,7.8*79
+# side search: cube heard at x = 28.4, 8.4 cm away. Arm out to 131 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.3 s: PICK, axle at x = 61.9
+$EVT,STEP,PICK*44
+C,363304,4385,7525,5126,798,5.49,9.43,6.42,BACKGROUND,BLUE,0.385,0.452,638,0.00,84,848,50
+C,363467,4387,7524,5124,796,5.51,9.45,6.44,BACKGROUND,BLUE,0.193,0.226,319,1.00,126,848,52
+# colour: background (LED light back with nothing in front) R,G,B,C = 4301,7488,5193,789 - each reading = part of it + a cube colour
+C,363633,4215,7451,5261,782,5.39,9.53,6.73,BACKGROUND,BLUE,0.002,0.012,22,0.97,135,834,52
+C,363799,4221,7469,5270,782,5.40,9.55,6.74,NONE,BLUE,0.002,0.012,22,0.97,135,834,52
+C,363962,3886,7031,4964,749,5.19,9.39,6.63,NONE,BLUE,0.009,0.021,33,0.89,135,801,52
+C,364128,3863,6971,4932,747,5.17,9.33,6.60,NONE,BLUE,0.009,0.021,33,0.89,135,801,54
+C,364293,4721,8356,5530,861,5.48,9.70,6.42,NONE,YELLOW,0.028,0.048,76,1.00,135,915,54
+C,364456,4644,8286,5491,848,5.48,9.77,6.48,NONE,YELLOW,0.028,0.043,67,1.00,135,915,67
+C,364619,4851,8689,5745,902,5.38,9.63,6.37,NONE,YELLOW,0.046,0.058,105,1.00,135,969,67
+C,364785,4848,8684,5741,901,5.38,9.64,6.37,NONE,YELLOW,0.045,0.058,105,1.00,135,969,68
+# side search: slowly back
+C,364948,4829,8686,5739,900,5.37,9.65,6.38,NONE,YELLOW,0.046,0.057,103,1.00,135,968,68
+C,365111,4847,8706,5751,901,5.38,9.66,6.38,NONE,YELLOW,0.047,0.058,106,1.00,135,968,67
+C,365276,3842,6861,4541,765,5.02,8.97,5.94,NONE,YELLOW,0.020,0.025,24,0.87,135,832,67
+C,365438,3896,6911,4569,772,5.05,8.95,5.92,NONE,YELLOW,0.019,0.026,28,0.88,135,832,60
+C,365604,3436,6349,4283,641,5.36,9.90,6.68,NONE,BLUE,0.023,0.024,10,0.81,135,701,60
+C,365769,3455,6381,4298,646,5.35,9.88,6.65,NONE,BLUE,0.023,0.024,9,0.82,135,701,55
+C,365932,3837,7104,5215,737,5.21,9.64,7.08,NONE,BLUE,0.008,0.043,74,0.85,135,792,55
+C,366098,3868,7146,5237,745,5.19,9.59,7.03,NONE,BLUE,0.008,0.042,72,0.86,135,792,47
+C,366263,3861,7360,5488,758,5.09,9.71,7.24,NONE,BLUE,0.014,0.059,105,0.84,135,805,47
+C,366428,3818,7305,5457,750,5.09,9.74,7.28,NONE,BLUE,0.015,0.061,107,0.83,135,805,55
+C,366590,4299,7742,5232,797,5.39,9.71,6.56,NONE,YELLOW,0.015,0.016,13,1.00,135,852,55
+# side search: nothing seen, so nearly straight: arm closer, slowly forward
+C,366756,4267,7706,5214,789,5.41,9.77,6.61,NONE,BLUE,0.016,0.016,8,1.00,137,852,63
+C,366921,4414,7893,5271,821,5.38,9.61,6.42,NONE,YELLOW,0.015,0.025,30,1.00,168,884,63
+C,367083,4404,7879,5263,819,5.38,9.62,6.43,NONE,YELLOW,0.015,0.024,28,1.00,212,884,65
+C,367245,4375,7874,5293,816,5.36,9.65,6.49,NONE,YELLOW,0.018,0.021,26,1.00,230,881,65
+C,367410,4385,7887,5297,816,5.37,9.67,6.49,NONE,YELLOW,0.018,0.022,27,1.00,230,881,65
+C,367576,3934,7375,5719,782,5.03,9.43,7.31,BLUE,BLUE,0.001,0.069,129,0.83,230,847,65
+C,367742,4042,7502,5795,796,5.08,9.42,7.28,BLUE,BLUE,0.001,0.067,122,0.86,230,847,51
+C,367908,3701,11018,14591,1168,3.17,9.43,12.49,BLUE,BLUE,0.039,0.498,1283,0.00,230,1219,51
+C,368073,3701,10995,14575,1184,3.13,9.29,12.31,BLUE,BLUE,0.038,0.497,1282,0.00,230,1219,35
+# side search: cube's middle is 3.5 cm BEFORE where the ultrasonic heard it (4 readings, strongest 1283), 4.6 cm after the start of look 2. Going there, then the pick
+$EVT,WHY,cube 3.5 cm behind; look 2 peak after 4.6*63
+# cube stop #10 finished, the robot 0.3 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#10: +1.0" (or -)
+$EVT,RES_SEEN,W*16
+# pick: BLUE cube confirmed at 230 pulses: going on to 634
+$EVT,PICK,SURE,W,230*21
+P,368119,EXTRA,230,160,0
+A,368189,SETTLE,34.62,32.90,-1.72,0
+A,368239,MOVE,34.62,32.90,-1.72,-60
+P,368319,EXTRA,246,160,0
+A,368339,MOVE,33.85,32.90,-0.95,-60
+A,368409,SETTLE,33.13,32.90,-0.23,0
+A,368510,SETTLE,32.91,32.90,-0.01,0
+P,368520,EXTRA,323,160,0
+A,368610,DONE,32.91,32.90,-0.01,0
+# line-up DONE: jaws 0.0 cm AHEAD of the cube's middle (encoders) (1 moves in 523 ms, learned roll-on 0.26 cm, last PWM 60)
+P,368720,EXTRA,418,160,0
+P,368921,EXTRA,510,160,0
+P,369122,EXTRA,590,100,0
+# pick: closing the jaws at 635 pulses
+$EVT,PICK,CLOSE,W,635*67
+P,369292,CLOSE,635,0,120
+P,369494,CLOSE,637,0,120
+P,369694,CLOSE,637,0,120
+P,369895,CLOSE,637,0,120
+P,370096,CLOSE,637,0,120
+P,370296,CLOSE,637,0,120
+P,370497,CLOSE,637,0,120
+P,370698,CLOSE,637,0,120
+P,370899,CLOSE,637,0,120
+P,371100,CLOSE,637,0,120
+# pick: jaws closed, arm IN
+P,371300,RETRACT,637,-160,0
+P,371501,RETRACT,614,-160,0
+P,371702,RETRACT,535,-160,0
+P,371903,RETRACT,442,-160,0
+P,372104,RETRACT,345,-160,0
+P,372304,RETRACT,248,-160,0
+P,372505,RETRACT,154,-160,0
+P,372706,RETRACT,73,-100,0
+P,372866,DONE,29,0,0
+# PICKED a BLUE cube in 4.8 s: seen at 230 pulses out, jaws closed at 635, arm back in (29 pulses from its inner end)
+# g follows the line
+$EVT,RES_TAKEN,W*5E
+$EVT,TARGET,HABITAT*15
+# AUTO 14.3 s: TURN 180, axle at x = 64.1
+$EVT,STEP,TURN*48
+T,373120,SPIN,0.0,B,W,-90,90
+T,373190,SPIN,2.6,W,W,-90,90
+T,373221,SPIN,6.0,W,B,-90,90
+T,373246,SPIN,8.3,W,W,-90,90
+T,373346,SPIN,21.7,W,W,-90,90
+T,373446,SPIN,35.5,W,W,-90,90
+T,373549,SPIN,51.2,W,W,-90,90
+T,373590,SPIN,56.6,B,W,-90,90
+T,373630,SPIN,62.2,B,B,-90,90
+T,373645,SPIN,63.5,W,B,-90,90
+T,373685,SPIN,69.1,W,W,-90,90
+T,373786,SPIN,83.1,W,W,-90,90
+T,373886,SPIN,96.9,W,W,-90,90
+T,373986,SPIN,110.5,W,W,-90,90
+T,373996,SPIN,111.9,B,W,-90,90
+T,374046,SPIN,118.6,B,B,-90,90
+T,374051,SPIN,120.0,W,B,-90,90
+T,374096,SPIN,125.7,W,W,-90,90
+T,374197,SPIN,139.0,W,W,-52,52
+T,374297,SPIN,146.5,W,W,-52,52
+T,374398,SPIN,153.0,W,W,-52,52
+T,374498,SPIN,160.1,W,W,-52,52
+T,374598,SPIN,167.7,W,W,-52,52
+T,374664,SPIN,172.8,B,W,-52,52
+T,374669,VERIFY,172.8,B,W,0,0
+T,374719,VERIFY,175.6,W,W,0,0
+T,374820,VERIFY,176.0,W,W,0,0
+T,374920,ALIGNED,176.0,W,W,0,0
+# measured turn deg 176.0
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 16.3 s: RETURN to Habitat, axle at x = 64.1
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,374932,WHITE_AFTER_CROSS,W,W,170,70,44.8
+L,374993,EDGE,B,W,131,109,43.6
+L,375043,WHITE,W,W,111,129,40.9
+L,375143,WHITE,W,W,110,130,40.8
+L,375243,WHITE,W,W,94,146,42.3
+L,375314,EDGE,B,W,128,112,43.8
+L,375414,EDGE,B,W,128,112,45.7
+R,STOPPED,LEFT_EYE_ON_LINE,582,271,238,0,0,73,-229,-223,-0.4
+# line following ended: near Habitat
+# followed 0.6 s: edge 40 %, white 46 %, both black 0 %, crossed 0 %, white after crossing 12 %
+# learned bias at the end: 1.3 PWM towards the eye on the line
+# AUTO 16.9 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,375502,SETTLE,0.00,0.67,0.67,0
+A,375608,SETTLE,0.11,0.67,0.56,0
+A,375708,SETTLE,0.11,0.67,0.56,0
+A,375718,MOVE,0.11,0.67,0.56,60
+A,375758,SETTLE,0.39,0.67,0.29,0
+A,375858,SETTLE,0.47,0.67,0.20,0
+A,375918,DONE,0.47,0.67,0.20,0
+# Habitat DONE: jaws 0.2 cm short of Habitat's middle (encoders) (1 moves in 416 ms, learned roll-on 0.19 cm, last PWM 60)
+# place: arm OUT from 27 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 17.3 s: PLACE, axle at x = 51.0
+$EVT,STEP,PLACE*0E
+D,375950,OUT,27,5,0
+D,376150,OUT,48,105,0
+D,376350,OUT,127,160,0
+D,376551,OUT,221,160,0
+D,376752,OUT,315,160,0
+D,376952,OUT,409,160,0
+D,377153,OUT,502,160,0
+D,377354,OUT,594,160,0
+D,377555,OUT,683,115,0
+D,377756,OUT,736,100,0
+D,377816,SETTLE,751,0,0
+D,378016,SETTLE,753,0,0
+D,378117,RETRACT,753,-5,-120
+D,378318,RETRACT,730,-105,-120
+D,378518,RETRACT,655,-160,-120
+D,378720,RETRACT,562,-160,-120
+D,378920,RETRACT,472,-160,-120
+D,379121,RETRACT,380,-160,120
+D,379322,RETRACT,285,-160,120
+D,379522,RETRACT,192,-160,120
+D,379723,RETRACT,101,-125,120
+D,379924,RETRACT,45,-100,120
+D,379984,CLOSE,30,0,120
+D,380185,CLOSE,27,0,120
+D,380386,CLOSE,27,0,120
+D,380396,DONE,27,0,0
+# PLACED in 4.5 s: jaws opened at 753 pulses, arm back in at 27
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 21.8 s: DONE, axle at x = 51.0
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,21.7*1B
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2762
+$ACK,2762*64
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=412237 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,412273,DRIVE,0.0,0.0,W,W,110,110
+J,412374,DRIVE,1.6,-0.2,W,W,110,109
+J,412474,DRIVE,3.7,0.1,W,W,109,110
+J,412574,DRIVE,5.8,0.1,W,W,109,110
+J,412677,DRIVE,7.9,0.1,W,W,109,110
+J,412778,DRIVE,9.9,0.3,W,W,109,110
+J,412878,DRIVE,11.9,0.6,W,W,108,111
+J,412979,DRIVE,14.0,0.6,W,W,108,111
+J,413059,AXLE,15.5,0.5,B,B,108,111
+J,413159,AXLE,17.6,0.5,W,W,108,111
+J,413259,AXLE,19.6,0.2,W,W,109,110
+J,413360,AXLE,21.6,0.3,W,W,109,110
+J,413461,AXLE,23.6,0.2,W,W,109,110
+J,413561,AXLE,25.6,-0.0,W,W,110,109
+J,413661,AXLE,27.5,-0.1,W,W,0,0
+J,413761,AXLE,27.6,0.4,W,W,0,0
+J,413862,AXLE,27.6,0.4,W,W,0,0
+J,413897,SPIN,27.6,0.4,W,W,62,-62
+J,413998,SPIN,27.6,4.2,W,W,62,-62
+J,414098,SPIN,27.6,12.3,W,W,62,-62
+J,414198,SPIN,27.6,20.6,W,W,62,-62
+J,414299,SPIN,27.6,29.4,B,W,62,-62
+J,414399,SPIN,27.5,36.9,W,W,62,-62
+J,414500,SPIN,27.5,44.7,W,W,62,-62
+J,414600,SPIN,27.6,52.7,W,W,62,-62
+J,414700,SPIN,27.6,60.9,W,W,62,-62
+J,414800,SPIN,27.6,68.7,W,W,62,-62
+J,414901,SPIN,27.6,76.4,W,W,62,-62
+J,414976,SETTLE,27.7,82.5,W,B,0,0
+J,415077,SETTLE,27.7,85.3,W,W,0,0
+J,415177,SETTLE,27.7,85.7,W,W,52,-52
+J,415277,SETTLE,27.8,89.5,W,W,0,0
+J,415363,DONE,27.8,89.5,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,415363,31.1,0.0,-134.3
+L,415363,WHITE,W,W,110,130,-134.3
+# AUTO 3.1 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,415413,34.4,0.7,-134.3
+L,415453,EDGE,B,W,129,111,-133.5
+U,415463,33.7,1.8,-133.2
+U,415513,33.5,3.0,-131.8
+L,415553,EDGE,B,W,129,111,-131.8
+U,415563,33.6,4.2,-132.0
+U,415616,33.6,5.4,-132.9
+L,415653,EDGE,B,W,130,110,-133.5
+U,415669,33.8,6.5,-133.6
+U,415720,33.9,7.7,-134.2
+L,415755,EDGE,B,W,130,110,-134.4
+U,415770,34.0,8.8,-134.5
+L,415785,WHITE,W,W,110,130,-134.6
+U,415820,34.3,9.9,-134.9
+U,415870,34.0,11.1,-134.5
+L,415885,WHITE,W,W,109,131,-134.4
+U,415920,33.8,12.1,-133.5
+L,415935,EDGE,B,W,129,111,-133.3
+U,415970,33.4,13.3,-132.4
+U,416020,33.5,14.4,-132.6
+L,416035,EDGE,B,W,129,111,-132.8
+U,416070,35.0,15.5,-133.4
+U,416121,12.3,16.6,-133.9
+L,416136,EDGE,B,W,121,119,-133.9
+U,416171,11.4,17.7,-133.8
+# something at 11.4 cm: measuring its width while driving past
+U,416221,9.8,18.8,-133.9
+L,416236,EDGE,B,W,123,117,-133.9
+U,416271,9.5,19.8,-134.1
+L,416311,WHITE,W,W,115,125,-134.1
+U,416321,11.3,21.0,-134.1
+U,416373,11.7,22.1,-134.0
+L,416414,WHITE,W,W,114,126,-133.5
+U,416424,33.5,23.3,-133.4
+L,416449,EDGE,B,W,127,113,-133.1
+U,416475,33.6,24.4,-132.7
+U,416525,33.5,25.5,-132.8
+O,416525,CUBE,5.5,5.5,9.8,16.6,22.1,6,0
+# CUBE: seen 5.5 cm wide (6 readings), core 5.5 cm, at 9.8 cm (a cube's core there: at most 10.8 cm)$EVT,OBJ,CUBE,5.5,9.8,6,67.4*3D
+ -> its middle is now 5.6 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1162,378,784,0,0,0,-471,-472,1.5
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.2 s: edge 67 %, white 32 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 1.4 PWM towards the eye on the line
+# ultrasonic: 24 pings, echoes 24, sent while still busy 0
+$EVT,SCAN,24,24,9.5*7A
+# side search: cube heard at x = 23.4, 9.8 cm away. Arm out to 265 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.3 s: PICK, axle at x = 57.5
+$EVT,STEP,PICK*44
+C,416914,4690,7710,5098,822,5.71,9.38,6.20,BACKGROUND,BLUE,0.406,0.438,643,0.00,95,882,60
+C,417079,4683,7710,5096,822,5.70,9.38,6.20,BACKGROUND,BLUE,0.203,0.219,321,1.00,170,882,60
+# colour: background (LED light back with nothing in front) R,G,B,C = 4936,7491,4941,831 - each reading = part of it + a cube colour
+C,417243,5189,7271,4785,840,6.18,8.66,5.70,BACKGROUND,RED,0.002,0.031,36,0.96,230,900,60
+C,417403,5200,7297,4800,843,6.17,8.66,5.69,NONE,RED,0.002,0.030,35,0.96,268,900,57
+C,417567,4688,7803,5156,832,5.63,9.38,6.20,NONE,BLUE,0.027,0.043,50,0.95,270,889,57
+C,417729,4624,7680,5085,820,5.64,9.37,6.20,NONE,BLUE,0.026,0.040,50,0.93,270,889,69
+C,417894,4410,7758,5132,814,5.42,9.53,6.30,NONE,BLUE,0.042,0.065,79,0.89,270,883,69
+C,418060,4412,7755,5129,812,5.43,9.55,6.32,NONE,BLUE,0.042,0.064,78,0.89,270,883,71
+C,418222,4244,7502,4965,784,5.41,9.57,6.33,NONE,BLUE,0.044,0.067,79,0.86,270,855,71
+C,418384,4238,7494,4961,783,5.41,9.57,6.34,NONE,BLUE,0.044,0.067,79,0.86,270,855,72
+# side search: slowly back
+C,418548,4230,7509,4970,785,5.39,9.57,6.33,NONE,BLUE,0.045,0.068,81,0.85,270,857,72
+C,418714,4225,7503,4964,785,5.38,9.56,6.32,NONE,BLUE,0.045,0.069,81,0.85,270,857,72
+C,418879,4409,7840,5183,815,5.41,9.62,6.36,NONE,BLUE,0.046,0.069,85,0.89,270,887,72
+C,419042,4400,7839,5182,813,5.41,9.64,6.37,NONE,BLUE,0.046,0.070,85,0.89,270,887,74
+C,419205,4433,7832,5175,822,5.39,9.53,6.30,NONE,BLUE,0.044,0.066,81,0.90,270,896,74
+C,419368,4438,7852,5188,823,5.39,9.54,6.30,NONE,BLUE,0.044,0.067,82,0.90,270,896,73
+C,419531,4522,7630,5041,815,5.55,9.36,6.19,NONE,BLUE,0.031,0.046,56,0.92,270,888,73
+C,419697,4538,7679,5072,820,5.53,9.36,6.19,NONE,BLUE,0.032,0.048,58,0.92,270,888,68
+C,419863,5806,6770,4426,833,6.97,8.13,5.31,RED,RED,0.001,0.105,121,0.86,270,901,68
+C,420028,5853,6820,4451,841,6.96,8.11,5.29,RED,RED,0.001,0.105,122,0.86,270,901,60
+C,420194,5594,7376,4825,878,6.37,8.40,5.50,NONE,RED,0.004,0.055,67,0.96,270,938,60
+# side search: cube's middle is 5.3 cm BEFORE where the ultrasonic heard it (2 readings, strongest 122), 8.7 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 5.3 cm behind; look 1 peak after 8.7*6D
+# cube stop #11 finished, the robot 0.0 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#11: +1.0" (or -)
+$EVT,RES_SEEN,M*0C
+# pick: RED cube confirmed at 270 pulses: going on to 768
+$EVT,PICK,SURE,M,270*3F
+P,420240,EXTRA,270,160,0
+A,420310,SETTLE,23.86,26.09,2.23,0
+A,420360,MOVE,23.86,26.09,2.23,90
+P,420440,EXTRA,286,160,0
+A,420460,MOVE,24.80,26.09,1.29,60
+A,420550,SETTLE,25.84,26.09,0.25,0
+P,420640,EXTRA,364,160,0
+A,420651,SETTLE,25.98,26.09,0.11,0
+A,420721,DONE,25.98,26.09,0.11,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 512 ms, learned roll-on 0.22 cm, last PWM 60)
+P,420842,EXTRA,458,160,0
+P,421042,EXTRA,550,160,0
+P,421243,EXTRA,642,160,0
+P,421444,EXTRA,720,100,0
+# pick: closing the jaws at 768 pulses
+$EVT,PICK,CLOSE,M,768*74
+P,421634,CLOSE,768,0,120
+P,421835,CLOSE,770,0,120
+P,422036,CLOSE,770,0,120
+P,422237,CLOSE,770,0,120
+P,422438,CLOSE,770,0,120
+P,422638,CLOSE,770,0,120
+P,422839,CLOSE,770,0,120
+P,423040,CLOSE,770,0,120
+P,423241,CLOSE,770,0,120
+P,423442,CLOSE,770,0,120
+# pick: jaws closed, arm IN
+P,423642,RETRACT,770,-160,0
+P,423843,RETRACT,747,-160,0
+P,424044,RETRACT,670,-160,0
+P,424245,RETRACT,576,-160,0
+P,424446,RETRACT,483,-160,0
+P,424646,RETRACT,390,-160,0
+P,424847,RETRACT,293,-160,0
+P,425048,RETRACT,197,-160,0
+P,425248,RETRACT,105,-100,0
+P,425450,RETRACT,43,-100,0
+P,425500,DONE,30,0,0
+# PICKED a RED cube in 5.3 s: seen at 270 pulses out, jaws closed at 768, arm back in (30 pulses from its inner end)
+# g follows the line
+# AUTO: that cube did not look BLUE, going on
+$EVT,RES_TAKEN,M*44
+$EVT,TARGET,HABITAT*15
+# AUTO 13.3 s: TURN 180, axle at x = 57.2
+$EVT,STEP,TURN*48
+T,425751,SPIN,0.0,B,W,-90,90
+T,425836,SPIN,4.2,W,W,-90,90
+T,425857,SPIN,6.6,W,B,-90,90
+T,425877,SPIN,9.3,W,W,-90,90
+T,425977,SPIN,23.5,W,W,-90,90
+T,426077,SPIN,37.1,W,W,-90,90
+T,426177,SPIN,51.2,W,W,-90,90
+T,426218,SPIN,56.7,B,W,-90,90
+T,426258,SPIN,62.1,B,B,-90,90
+T,426273,SPIN,63.4,W,B,-90,90
+T,426313,SPIN,68.6,W,W,-90,90
+T,426414,SPIN,81.8,W,W,-90,90
+T,426504,SPIN,93.7,B,W,-90,90
+T,426529,SPIN,97.7,W,W,-90,90
+T,426549,SPIN,100.4,W,B,-90,90
+T,426574,SPIN,103.0,W,W,-90,90
+T,426674,SPIN,116.7,W,W,-90,90
+T,426775,SPIN,130.4,W,W,-90,90
+T,426875,SPIN,143.0,W,W,-52,52
+T,426976,SPIN,149.0,W,W,-52,52
+T,427076,SPIN,156.3,W,W,-52,52
+T,427176,SPIN,163.7,W,W,-52,52
+T,427277,SPIN,171.2,W,W,-52,52
+T,427307,SPIN,173.3,B,W,-52,52
+T,427312,VERIFY,174.0,B,W,0,0
+T,427362,VERIFY,176.5,W,W,0,0
+T,427463,VERIFY,176.5,W,W,0,0
+T,427563,ALIGNED,176.5,W,W,0,0
+# measured turn deg 176.5
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 15.3 s: RETURN to Habitat, axle at x = 57.2
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,427575,WHITE_AFTER_CROSS,W,W,170,70,43.0
+L,427626,EDGE,B,W,131,109,42.4
+L,427691,WHITE,W,W,111,129,39.7
+L,427791,WHITE,W,W,110,130,40.2
+R,STOPPED,LEFT_EYE_ON_LINE,276,148,65,0,0,63,-105,-98,-1.6
+# line following ended: near Habitat
+# followed 0.3 s: edge 23 %, white 53 %, both black 0 %, crossed 0 %, white after crossing 22 %
+# learned bias at the end: 0.7 PWM towards the eye on the line
+# AUTO 15.6 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,427839,SETTLE,0.00,0.62,0.62,0
+A,427945,SETTLE,0.11,0.62,0.51,0
+A,428045,MOVE,0.11,0.62,0.51,60
+A,428085,SETTLE,0.36,0.62,0.26,0
+A,428185,SETTLE,0.41,0.62,0.20,0
+A,428246,DONE,0.41,0.62,0.20,0
+# Habitat DONE: jaws 0.2 cm short of Habitat's middle (encoders) (1 moves in 407 ms, learned roll-on 0.18 cm, last PWM 60)
+# place: arm OUT from 28 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 16.0 s: PLACE, axle at x = 51.0
+$EVT,STEP,PLACE*0E
+D,428277,OUT,28,5,0
+D,428479,OUT,50,105,0
+D,428680,OUT,129,160,0
+D,428880,OUT,223,160,0
+D,429081,OUT,317,160,0
+D,429282,OUT,411,160,0
+D,429483,OUT,503,160,0
+D,429684,OUT,596,160,0
+D,429884,OUT,684,115,0
+D,430085,OUT,737,100,0
+D,430135,SETTLE,750,0,0
+D,430336,SETTLE,752,0,0
+D,430436,RETRACT,752,-5,-120
+D,430637,RETRACT,729,-105,-120
+D,430838,RETRACT,654,-160,-120
+D,431039,RETRACT,562,-160,-120
+D,431240,RETRACT,471,-160,-120
+D,431440,RETRACT,379,-160,120
+D,431641,RETRACT,284,-160,120
+D,431842,RETRACT,191,-160,120
+D,432043,RETRACT,101,-125,120
+D,432244,RETRACT,44,-100,120
+D,432304,CLOSE,29,0,120
+D,432504,CLOSE,26,0,120
+D,432705,CLOSE,26,0,120
+D,432715,DONE,26,0,0
+# PLACED in 4.5 s: jaws opened at 752 pulses, arm back in at 26
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 20.5 s: DONE, axle at x = 51.0
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,20.4*19
+$STATE,END,1*29
+$STATE,READY,1*2D
+# HMI says: START,2826
+$ACK,2826*6B
+$STATE,RUNNING,0*20
+# AUTO-TEST: facing the line, axle at x = 31.25: line, cube, turn, Habitat. s or space STOPS  (from BT, t=443495 ms)
+# start move: straight to the line (expected after ~15.5 cm), on until the axle is on it, turn right on the spot, then line following; heading from the gyro
+# J,t,state,cm driven,deg turned right,left eye,right eye,wheel left,wheel right
+# AUTO 0.0 s: JOIN the line, axle at x = 31.2
+$EVT,STEP,JOIN*57
+J,443531,DRIVE,0.0,0.0,W,W,110,110
+J,443631,DRIVE,1.6,0.1,W,W,109,110
+J,443731,DRIVE,3.8,-0.1,W,W,110,109
+J,443831,DRIVE,5.8,-0.0,W,W,110,109
+J,443932,DRIVE,7.8,-0.1,W,W,110,109
+J,444032,DRIVE,9.8,-0.2,W,W,110,109
+J,444134,DRIVE,11.9,-0.4,W,W,111,108
+J,444235,DRIVE,13.9,-0.4,W,W,111,108
+J,444336,DRIVE,16.0,-0.3,W,W,110,109
+J,444356,AXLE,16.4,-0.2,B,B,110,109
+J,444457,AXLE,18.4,-0.3,W,W,110,109
+J,444557,AXLE,20.4,-0.4,W,W,111,108
+J,444657,AXLE,22.4,-0.3,W,W,110,109
+J,444758,AXLE,24.4,-0.3,W,W,110,109
+J,444858,AXLE,26.3,-0.1,W,W,110,109
+J,444959,AXLE,28.3,-0.0,W,W,0,0
+J,445059,AXLE,28.5,0.2,W,W,0,0
+J,445159,AXLE,28.4,0.2,W,W,0,0
+J,445199,SPIN,28.4,0.2,W,W,62,-62
+J,445300,SPIN,28.5,4.6,W,W,62,-62
+J,445400,SPIN,28.5,13.6,W,W,62,-62
+J,445500,SPIN,28.5,22.2,W,W,62,-62
+J,445601,SPIN,28.5,30.9,B,W,62,-62
+J,445701,SPIN,28.5,39.5,W,W,62,-62
+J,445802,SPIN,28.5,48.2,W,W,62,-62
+J,445902,SPIN,28.5,56.8,W,W,62,-62
+J,446003,SPIN,28.6,65.6,W,W,62,-62
+J,446103,SPIN,28.6,74.3,W,W,62,-62
+J,446183,SETTLE,28.6,81.4,W,B,0,0
+J,446283,SETTLE,28.6,85.7,W,W,0,0
+J,446384,SETTLE,28.6,85.3,W,W,52,-52
+J,446485,SETTLE,28.6,90.6,W,W,0,0
+J,446570,DONE,28.6,90.2,W,W,0,0
+# start move DONE
+# line found: LEFT eye on the line (riding its right edge), following
+U,446570,31.3,0.0,-136.0
+L,446570,WHITE,W,W,110,130,-136.0
+# AUTO 3.1 s: SEEK the cube, axle at x = 31.3
+$EVT,STEP,SEEK*4D
+U,446620,34.3,0.7,-135.8
+U,446670,34.1,1.8,-134.7
+L,446670,WHITE,W,W,109,131,-134.7
+L,446695,EDGE,B,W,129,111,-134.2
+U,446720,33.7,3.0,-133.5
+U,446770,34.1,4.1,-133.3
+L,446795,EDGE,B,W,129,111,-133.5
+U,446821,33.9,5.3,-134.0
+U,446871,34.3,6.3,-134.9
+L,446876,WHITE,W,W,109,131,-134.9
+U,446921,34.5,7.5,-135.4
+U,446971,34.0,8.6,-134.8
+L,446976,WHITE,W,W,108,132,-134.8
+U,447021,33.7,9.6,-133.7
+L,447026,EDGE,B,W,128,112,-133.7
+U,447073,33.6,10.8,-133.2
+U,447124,33.9,11.9,-133.5
+L,447131,EDGE,B,W,128,112,-133.7
+U,447177,33.8,13.1,-134.1
+L,447213,WHITE,W,W,108,132,-134.6
+U,447228,34.2,14.2,-134.7
+U,447280,34.2,15.4,-134.8
+L,447315,WHITE,W,W,112,128,-134.5
+U,447330,33.8,16.5,-134.1
+L,447375,EDGE,B,W,126,114,-133.5
+U,447380,33.5,17.6,-133.3
+U,447430,33.4,18.7,-133.0
+L,447476,EDGE,B,W,118,122,-133.2
+U,447481,34.7,19.8,-133.2
+U,447531,34.8,20.9,-133.2
+L,447576,EDGE,B,W,124,116,-133.1
+U,447581,36.5,22.0,-133.1
+U,447631,35.7,23.1,-133.3
+L,447676,EDGE,B,W,121,119,-133.4
+U,447681,15.2,24.2,-133.4
+U,447733,14.9,25.3,-133.5
+# something at 14.9 cm: measuring its width while driving past
+L,447779,EDGE,B,W,120,120,-133.6
+U,447784,33.7,26.4,-133.6
+U,447835,14.5,27.4,-133.7
+L,447880,EDGE,B,W,122,118,-133.7
+U,447885,13.7,28.5,-133.8
+U,447935,14.7,29.6,-133.9
+L,447980,EDGE,B,W,122,118,-134.0
+U,447985,16.7,30.6,-134.0
+U,448035,33.7,31.7,-134.2
+L,448070,WHITE,W,W,114,126,-134.2
+U,448086,33.6,32.8,-134.2
+U,448138,33.3,33.9,-134.2
+O,448138,CUBE,6.4,6.4,14.5,24.2,30.6,6,0
+# CUBE: seen 6.4 cm wide (6 readings), core 6.4 cm, at 14.5 cm (a cube's core there: at most 11.3 cm)$EVT,OBJ,CUBE,6.4,14.5,6,74.4*0C
+ -> its middle is now 7.0 cm behind the ultrasonic. STOP
+R,STOPPED,LEFT_EYE_ON_LINE,1568,505,1063,0,0,0,-623,-628,1.8
+# line following ended: CUBE found: lining the gripper up with it (g follows on)
+# followed 1.6 s: edge 67 %, white 32 %, both black 0 %, crossed 0 %, white after crossing 0 %
+# learned bias at the end: 1.9 PWM towards the eye on the line
+# ultrasonic: 32 pings, echoes 32, sent while still busy 0
+$EVT,SCAN,32,32,13.7*43
+# side search: cube heard at x = 30.4, 14.5 cm away. Arm out to 712 pulses, on to the far end, then slowly back. s or space stops
+# AUTO 4.6 s: PICK, axle at x = 66.0
+$EVT,STEP,PICK*44
+C,448530,4358,7433,4928,780,5.59,9.53,6.32,BACKGROUND,BLUE,0.397,0.445,619,0.00,95,841,61
+C,448695,4343,7404,4909,776,5.60,9.54,6.33,BACKGROUND,BLUE,0.198,0.222,309,1.00,170,841,65
+# colour: background (LED light back with nothing in front) R,G,B,C = 4342,7421,4921,781 - each reading = part of it + a cube colour
+C,448860,4340,7438,4933,786,5.52,9.46,6.28,BACKGROUND,BLUE,0.001,0.002,1,1.00,248,851,65
+C,449024,4317,7409,4912,785,5.50,9.44,6.26,NONE,BLUE,0.002,0.002,2,1.00,317,851,66
+C,449187,3508,6639,4395,662,5.30,10.03,6.64,NONE,BLUE,0.031,0.043,44,0.81,390,728,66
+C,449353,3442,6561,4350,653,5.27,10.05,6.66,NONE,BLUE,0.033,0.046,47,0.79,463,728,75
+C,449519,5090,8988,5922,952,5.35,9.44,6.22,NONE,BLUE,0.061,0.080,126,1.00,536,1027,75
+C,449681,5054,8941,5892,940,5.38,9.51,6.27,NONE,BLUE,0.058,0.078,122,1.00,609,1027,87
+C,449843,4981,8927,5881,929,5.36,9.61,6.33,NONE,BLUE,0.054,0.080,119,1.00,667,1016,87
+C,450008,4960,8895,5859,923,5.37,9.64,6.35,NONE,BLUE,0.053,0.078,116,1.00,708,1016,93
+# side search: slowly back
+C,450170,4930,8893,5858,923,5.34,9.63,6.35,NONE,BLUE,0.052,0.079,115,1.00,715,1016,93
+C,450332,4922,8883,5853,921,5.34,9.64,6.36,NONE,BLUE,0.051,0.079,115,1.00,715,1016,95
+C,450497,4794,8615,5685,902,5.31,9.55,6.30,NONE,BLUE,0.042,0.068,94,1.00,715,997,95
+C,450663,4820,8650,5707,905,5.33,9.56,6.31,NONE,BLUE,0.043,0.069,96,1.00,715,997,92
+C,450829,4022,7139,4719,792,5.08,9.01,5.96,NONE,BLUE,0.018,0.020,15,0.93,715,884,92
+C,450992,4086,7196,4753,804,5.08,8.95,5.91,NONE,BLUE,0.018,0.019,11,0.95,715,884,80
+C,451158,3397,6252,4153,635,5.35,9.85,6.54,NONE,BLUE,0.022,0.032,32,0.78,715,715,80
+C,451323,3396,6270,4158,638,5.32,9.83,6.52,NONE,BLUE,0.024,0.033,32,0.78,715,715,77
+C,451574,3939,7267,4936,757,5.20,9.60,6.52,UNSURE,BLUE,0.019,0.038,54,0.89,715,834,77
+C,451737,4001,7348,4978,767,5.22,9.58,6.49,UNSURE,BLUE,0.018,0.035,50,0.91,715,834,67
+C,451901,3487,7559,7201,756,4.61,10.00,9.53,BLUE,BLUE,0.018,0.229,422,0.51,715,823,67
+C,452064,3504,7562,7205,764,4.59,9.90,9.43,BLUE,BLUE,0.017,0.228,420,0.52,715,823,59
+# side search: cube's middle is 6.5 cm BEFORE where the ultrasonic heard it (2 readings, strongest 422), 10.8 cm after the start of look 1. Going there, then the pick
+$EVT,WHY,cube 6.5 cm behind; look 1 peak after 10.8*5E
+# cube stop #12 finished, the robot -0.2 deg off the line (+ = left). Ruler: jaws' middle vs the cube's middle, + = jaws AHEAD. Tell me "#12: +1.0" (or -)
+$EVT,RES_SEEN,W*16
+# pick: BLUE cube confirmed at 715 pulses: going on to 1215
+$EVT,PICK,SURE,W,715*23
+P,452110,EXTRA,715,160,0
+A,452180,SETTLE,30.27,31.92,1.65,0
+A,452230,MOVE,30.27,31.92,1.65,60
+P,452310,EXTRA,727,160,0
+A,452330,MOVE,31.02,31.92,0.91,60
+A,452390,SETTLE,31.68,31.92,0.25,0
+A,452490,SETTLE,31.81,31.92,0.11,0
+P,452510,EXTRA,801,160,0
+A,452560,DONE,31.81,31.92,0.11,0
+# line-up DONE: jaws 0.1 cm short of the cube's middle (encoders) (1 moves in 481 ms, learned roll-on 0.22 cm, last PWM 60)
+P,452711,EXTRA,892,160,0
+P,452912,EXTRA,984,160,0
+P,453112,EXTRA,1075,160,0
+P,453313,EXTRA,1157,100,0
+P,453514,EXTRA,1208,100,0
+# pick: closing the jaws at 1216 pulses
+$EVT,PICK,CLOSE,W,1216*53
+P,453544,CLOSE,1216,0,120
+P,453745,CLOSE,1218,0,120
+P,453946,CLOSE,1218,0,120
+P,454146,CLOSE,1218,0,120
+P,454347,CLOSE,1218,0,120
+P,454548,CLOSE,1218,0,120
+P,454749,CLOSE,1218,0,120
+P,454950,CLOSE,1218,0,120
+P,455150,CLOSE,1218,0,120
+P,455351,CLOSE,1218,0,120
+# pick: jaws closed, arm IN
+P,455552,RETRACT,1218,-160,0
+P,455753,RETRACT,1195,-160,0
+P,455954,RETRACT,1117,-160,0
+P,456154,RETRACT,1024,-160,0
+P,456355,RETRACT,928,-160,0
+P,456556,RETRACT,832,-160,0
+P,456757,RETRACT,739,-160,0
+P,456958,RETRACT,647,-160,0
+P,457158,RETRACT,554,-160,0
+P,457359,RETRACT,462,-160,0
+P,457560,RETRACT,367,-160,0
+P,457760,RETRACT,269,-160,0
+P,457962,RETRACT,174,-160,0
+P,458162,RETRACT,88,-100,0
+P,458363,RETRACT,32,-100,0
+P,458373,DONE,29,0,0
+# PICKED a BLUE cube in 6.3 s: seen at 715 pulses out, jaws closed at 1216, arm back in (29 pulses from its inner end)
+# g follows the line
+$EVT,RES_TAKEN,W*5E
+$EVT,TARGET,HABITAT*15
+# AUTO 14.9 s: TURN 180, axle at x = 63.0
+$EVT,STEP,TURN*48
+T,458627,SPIN,0.0,B,W,-90,90
+T,458707,SPIN,3.7,W,W,-90,90
+T,458732,SPIN,6.0,W,B,-90,90
+T,458752,SPIN,8.6,W,W,-90,90
+T,458854,SPIN,24.1,W,W,-90,90
+T,458955,SPIN,38.1,W,W,-90,90
+T,459056,SPIN,52.0,W,W,-90,90
+T,459091,SPIN,56.2,B,W,-90,90
+T,459131,SPIN,61.8,B,B,-90,90
+T,459147,SPIN,64.5,W,B,-90,90
+T,459187,SPIN,69.8,W,W,-90,90
+T,459287,SPIN,83.4,W,W,-90,90
+T,459387,SPIN,96.9,W,W,-90,90
+T,459488,SPIN,110.8,W,W,-90,90
+T,459498,SPIN,112.2,B,W,-90,90
+T,459548,SPIN,119.0,W,B,-90,90
+T,459598,SPIN,125.8,W,W,-90,90
+T,459699,SPIN,139.5,W,W,-52,52
+T,459799,SPIN,147.1,W,W,-52,52
+T,459899,SPIN,153.7,W,W,-52,52
+T,460000,SPIN,161.0,W,W,-52,52
+T,460100,SPIN,168.3,W,W,-52,52
+T,460155,SPIN,171.9,B,W,-52,52
+T,460161,VERIFY,172.5,B,W,0,0
+T,460206,VERIFY,174.8,W,W,0,0
+T,460306,VERIFY,175.4,W,W,0,0
+T,460406,VERIFY,175.4,W,W,0,0
+T,460411,ALIGNED,175.4,W,W,0,0
+# measured turn deg 175.4
+# 180-deg turn DONE: rolled a little past the stripe, following steers back
+# AUTO 16.9 s: RETURN to Habitat, axle at x = 63.0
+$EVT,STEP,RETURN*5F
+# line found: LEFT eye on the line (riding its right edge), following
+L,460424,WHITE_AFTER_CROSS,W,W,170,70,41.7
+L,460485,EDGE,B,W,131,109,40.5
+L,460530,WHITE,W,W,111,129,37.6
+L,460630,WHITE,W,W,110,130,37.2
+L,460730,WHITE,W,W,94,146,39.6
+L,460795,EDGE,B,W,128,112,40.9
+L,460896,EDGE,B,W,128,112,42.6
+R,STOPPED,LEFT_EYE_ON_LINE,537,265,198,0,0,74,-207,-206,0.1
+# line following ended: near Habitat
+# followed 0.5 s: edge 36 %, white 49 %, both black 0 %, crossed 0 %, white after crossing 13 %
+# learned bias at the end: 1.4 PWM towards the eye on the line
+# AUTO 17.5 s: ZONE, last cm, axle at x = 51.4
+$EVT,STEP,ZONE*4B
+A,460948,SETTLE,0.00,0.67,0.67,0
+A,461054,SETTLE,0.11,0.67,0.56,0
+A,461134,MOVE,0.08,0.67,0.59,60
+A,461184,SETTLE,0.44,0.67,0.23,0
+A,461284,SETTLE,0.52,0.67,0.15,0
+A,461344,DONE,0.52,0.67,0.15,0
+# Habitat DONE: jaws 0.1 cm short of Habitat's middle (encoders) (1 moves in 396 ms, learned roll-on 0.19 cm, last PWM 60)
+# place: arm OUT from 27 to 750 pulses, then arm IN, jaws OPEN for its first 3.0 cm, then CLOSE. s or space stops
+# D,t,phase,arm pulses from its inner end,arm PWM (+ = out),jaws PWM (+ = close)
+# AUTO 17.8 s: PLACE, axle at x = 50.9
+$EVT,STEP,PLACE*0E
+D,461376,OUT,27,5,0
+D,461576,OUT,49,105,0
+D,461776,OUT,128,160,0
+D,461977,OUT,221,160,0
+D,462178,OUT,315,160,0
+D,462379,OUT,409,160,0
+D,462580,OUT,502,160,0
+D,462780,OUT,594,160,0
+D,462981,OUT,684,120,0
+D,463182,OUT,738,100,0
+D,463232,SETTLE,750,0,0
+D,463433,SETTLE,753,0,0
+D,463533,RETRACT,753,-5,-120
+D,463734,RETRACT,730,-105,-120
+D,463935,RETRACT,655,-160,-120
+D,464136,RETRACT,563,-160,-120
+D,464336,RETRACT,473,-160,-120
+D,464537,RETRACT,381,-160,120
+D,464738,RETRACT,285,-160,120
+D,464939,RETRACT,192,-160,120
+D,465140,RETRACT,102,-125,120
+D,465340,RETRACT,44,-100,120
+D,465400,CLOSE,29,0,120
+D,465601,CLOSE,26,0,120
+D,465802,CLOSE,26,0,120
+D,465812,DONE,26,0,0
+# PLACED in 4.5 s: jaws opened at 753 pulses, arm back in at 26
+$EVT,RES_DEPOSITED,HABITAT*4E
+# AUTO 22.3 s: DONE, axle at x = 50.9
+$EVT,STEP,DONE*55
+# AUTO-TEST DONE, under 2 minutes. A runs it again from the start position
+$EVT,AUTOTEST_DONE,22.3*1C
+$STATE,END,1*29
+# HMI says: STOP,2875
+$ACK,2875*6D
+$STATE,ESTOP,1*3B
+$STATE,WAIT_RESUME,1*2B

@@ -110,13 +110,9 @@ constexpr float    ALIGN_MAX_CM       = 12.0f;  // a target farther than this is
 // ---------- Straighten after the line-up (hw_robot key y; same src/core/align.h, in degrees) ----------
 // The robot zig-zags on the line's edge, so it stops a few degrees off the line, and the arm reaches
 // ~18 cm sideways: 5 deg off = the jaws ~1.6 cm along the line. 10 Dec logs (wheel requests): up to
-// ~8 deg at the stop, mostly turned right = jaws ahead. The line's direction = the robot's mean
-// heading (wheel encoders) over the last 1.5 s of following; the robot turns on the spot back to it.
+// ~8 deg at the stop, mostly turned right = jaws ahead. The line's direction = the heading at the cube's
+// centre during the scan; the robot turns on the spot back to it.
 constexpr bool     STRAIGHTEN_DEFAULT   = true;
-constexpr uint8_t  LINE_DIR_PERIOD_MS   = 50;     // a heading sample while following...
-constexpr uint8_t  LINE_DIR_SAMPLES     = 30;     // ...the line's direction = the mean of the last 30 (1.5 s)
-constexpr uint8_t  LINE_DIR_MIN_SAMPLES = 6;      // fewer (followed too briefly): don't straighten
-constexpr uint16_t LINE_DIR_SKIP_MS     = 500;    // not the first 0.5 s after the line is found (still turning onto it)
 // 17 Dec (AlHaitham: the corrections cost time and spoil more than they fix): only when it is off by more than
 // this. In 31 line-ups of 14-16 Dec the robot was 1.4 deg off (median), and more than 4 deg once.
 constexpr float    STRAIGHTEN_MIN_DEG   = 4.0f;
@@ -152,9 +148,7 @@ constexpr uint32_t I2C_TIMEOUT_US   = 3000;   // a stuck I2C bus gives up instea
 // fingerprints are furthest apart at 1 cm, still well apart at 1.5 cm, limit 2 cm; from 3 cm the room light wins.
 // Territory cards (tests/results/2026-11-30_color_card_height.csv): also best at 1 cm; yellow-orange is the
 // closest pair, and at 3 cm orange-red and green-black run together.
-// The sensor face must be this far from the cube face, and this high above the card (a mechanical requirement).
-constexpr float    COLOR_READ_DIST_BEST_CM = 1.0f;
-constexpr float    COLOR_READ_DIST_MAX_CM  = 1.5f;
+// On the robot it reads the cube from 3-4 cm, with the LED method below.
 // Cube colours (hw_robot's pick, src/core/color_id.h). Fingerprint = r, g, b = R/C, G/C, B/C (the colour
 // without the brightness), from the 30 Nov sweep above: the cubes at 1 cm, gain x1, LEDs on, and NONE =
 // nothing in front (room light). A reading is a cube when its nearest fingerprint is a cube's and it is
@@ -442,17 +436,12 @@ constexpr uint8_t  FOLLOW_PERIOD_MS    = 5;      // plan: read the line at 200 H
 // Spin speed while looking for the line at the start.
 constexpr uint8_t  FOLLOW_SEARCH_PWM       = 90;     // gentler sweep so it doesn't fly past the 1 cm tape
 constexpr uint8_t  FOLLOW_SEARCH_FINE_PWM  = 60;     // slow creep once either eye has spotted the tape
-constexpr uint8_t  FOLLOW_SEARCH_BRAKE_PWM = 90;     // active reverse-brake pulse cap when hitting the tape
-constexpr uint16_t FOLLOW_SEARCH_BRAKE_MS  = 35;     // duration of the active reverse-brake pulse
 constexpr uint16_t FOLLOW_SEARCH_TIMEOUT_MS = 4000;  // safety cap for the whole start search
 constexpr float    FOLLOW_EYE_GAP_DEG      = 5.0f;   // measured angle between left and right eyes (4.9 deg)
 // The line follower is 12 cm ahead of the axle, so 25 deg of spin moves it 12 x sin 25 = 5.1 cm
 // sideways each way.
 constexpr float    FOLLOW_SWEEP_DEG        = 25.0f;
-// IMU in line following. false = not used (Munad, 4 Dec: test the line follower alone for now):
-// the start sweep is measured in wheel pulses instead, and there is no "turned too much" stop.
-constexpr bool     FOLLOW_USE_IMU      = false;
-// The sweep in wheel pulses (average of both wheels), used without the IMU. 4 Dec: 32 pulses
+// The sweep in wheel pulses (average of both wheels), used when the gyro is not ready. 4 Dec: 32 pulses
 // turned the robot about 5 deg (IMU heading), so about 6.4 pulses per degree: 25 deg = 160.
 constexpr int32_t  FOLLOW_SWEEP_PULSES = 160;
 // Start acquisition hold and optional bounded local search settings.

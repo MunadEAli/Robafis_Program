@@ -16,11 +16,11 @@ What we changed, what we tried, and what came out of it. Newest day first.
 | Start move: drive to the line and join it | works | key `D`: 8 out of 8 joined, no longer turns too far. Backing up after it: 4 runs, too little and jerky, changed, not tested again. Key `T` (turn on the spot): 2 out of 2. Start position is provisional |
 | Line following | works | |
 | Find the cube (ultrasonic) | partly | straight and tilted cubes at 10-20 cm are found; closer than ~9 cm, or turned near 45 deg, often no echo. Cause for the close ones not known |
-| Pick: side search with the colour sensor, then grip | works | 18 Dec: 13 complete runs, one grab closed short (dive made deeper, not tested). Background checked against the plain mat (worked 6/6). Reach: cubes up to ~15 cm from the ultrasonic. The jaws have no sensor: "picked" does not prove there is a cube |
+| Pick: side search with the colour sensor, then grip | works | 18 Dec: 11 of 11 picked after the last changes (deeper dive), all three colours. Background checked against the plain mat (worked 6/6). Reach: cubes up to ~15 cm from the ultrasonic. The jaws have no sensor: "picked" does not prove there is a cube |
 | Pick: close cube (heard nearer than 8 cm): back up, turn at it, side search | partly | 17-18 Dec: runs in the logs; one stood 2.5 s waiting for a background (fixed 18 Dec) |
 | 180-degree turn (`G`) | works | right: 4 out of 4 on the stripe, 2.0 s. Since 17 Dec it no longer steps back when it rolled past the stripe: line following steers back |
 | Place in Habitat | works | 750 pulses. Since 17 Dec the jaws open while the arm comes in, and close after 3 cm |
-| Full sequence (START on the HMI page, or key `A`) | works | 18 Dec: 18.1-24.4 s for 13 complete runs; short gyro dropouts no longer end a run (not tested) |
+| Full sequence (START on the HMI page, or key `A`) | works | 18 Dec, last version: 11 complete runs, 18.9-24.4 s; a 0.25 s gyro dropout survived |
 | HMI over Bluetooth (`tools/hmi/index.html`) | works | every run of 17 Dec was started from it. STOP confirmed in 33-64 ms |
 | Boundary stop, deposit timer | not written | |
 
@@ -55,7 +55,24 @@ ball turns at ~12 cm from the axle's middle, within the 12.5 cm limit. The overh
 
 ## 18 December 2026
 
-### Afternoon: 6 auto-tests, one missed grab - the final dive 1 cm deeper, not tested on the robot
+### Afternoon, after the upload with all of the day's changes: 11 of 11 picks complete - works
+- **Logs:** `tests/results/2026-12-18_autotest_usb_142230.log`, `tests/results/2026-12-18_hmi_autotest_133405.csv`. 16 STARTs, yellow, red
+  and blue cubes heard at 5.9-17.2 cm: **11 complete runs, 18.9-24.4 s**, every cube placed in Habitat (jaws within 0.3 cm of its middle).
+- **Deeper dive:** jaws closed at 635-1282 pulses, e.g. 703 for a cube heard at 9.1 cm (565 at 8.7 cm before), 808-809 at 10.2 cm (630
+  at 10.1 before). No miss.
+- **Background:** 3 times "not the plain mat" -> stored one used, all picked. The saturated / 1 s fallback was not needed in these runs.
+- **Gyro:** one dropout (0.25 s) during a pick, survived.
+- **180-deg turn:** 174.9-178.3 deg, always rolled a little past the stripe, line following steered back. The 2 "180-deg turn failed"
+  were the USB cable caught in a wheel (AlHaitham), not the program.
+- **The other 4 failures** each came on a START pressed 5-15 s after the previous run ended; the next START worked every time:
+  - 2x "did not join the line": drove the full 24 cm, both eyes white all the way (robot most likely not back at the start position);
+  - 2x "no cube up to the end of the line": nothing nearer than 30 cm along the whole line (one brief echo at 3 cm), i.e. no cube in
+    the deposit yet (most likely not put back after the previous run).
+- **Decision:** the day's changes (background check and fallback, deeper dive, gyro waits) are kept.
+- **Clean-up:** unused settings removed from `config.h` (`LINE_DIR_*`, `COLOR_READ_DIST_*`, `FOLLOW_SEARCH_BRAKE_*`, `FOLLOW_USE_IMU`);
+  no change in what the robot does. `robot.cpp` had no unused functions or variables.
+
+### Afternoon: 6 auto-tests, one missed grab - the final dive 1 cm deeper (works, see above)
 - **Logs:** `tests/results/2026-12-18_side_search_usb_afternoon.log` and `tests/results/2026-12-18_hmi_afternoon_131151.csv` (yellow cubes,
   6 runs, 19.5-24.4 s, all reported "picked"). AlHaitham: one pick found the cube in the right place but the jaws closed short of it.
   The search crossed the deposit's edge line in most runs and was never tricked by it.
@@ -71,7 +88,7 @@ ball turns at ~12 cm from the axle's middle, within the 12.5 cm limit. The overh
   depth now. Run 3 would have closed at ~800 pulses instead of 630.
 - **Open:** telling a held cube from empty jaws. The jaws have no sensor and the colour sensor is not read after the jaws close.
 
-### HMI runs of the morning: 7 of 8 "picked" - background and gyro dropout changes, not tested on the robot
+### HMI runs of the morning: 7 of 8 "picked" - background and gyro dropout changes (works, see above)
 - **Log:** `tests/results/2026-12-18_hmi_morning_110112.csv` (yellow cubes, 8 runs, 18.1-23.8 s for the ones that ended). The jaws have no
   sensor, so "picked" is printed for a failed grab too. What AlHaitham saw:
   - **A square cube ~3 cm from a deposit's edge, the side search starting over the edge line (not picked):** the search stops at the first
